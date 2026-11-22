@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
 from auth import require_auth
 from database import get_db
+from ai_assistant import detect_anomalies
 
 txn_bp = Blueprint('transactions', __name__, url_prefix='/api/transactions')
 
@@ -185,4 +186,30 @@ def get_transaction_side_by_side(txn_id):
         'source_b': txn_b_dict,
         'reconciliation_result': dict(recon_res) if recon_res else None,
         'diff_analysis': diff_analysis
+    })
+
+@txn_bp.route('/anomalies', methods=['GET'])
+@require_auth
+def get_transaction_anomalies():
+    """
+    Runs AI Anomaly Detection engine across transactions.
+    Identifies high-value round numbers, duplicate references, and value outliers.
+    """
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT t.id, t.external_txn_id, t.ref_number, t.txn_date, t.amount, t.currency, 
+               t.counterparty, t.status, s.name as source_name
+        FROM transactions t
+        LEFT JOIN transaction_sources s ON t.source_id = s.id
+        ORDER BY t.id DESC LIMIT 500
+    """)
+    txns = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    
+    anomalies = detect_anomalies(txns)
+    return jsonify({
+        'anomalies': anomalies,
+        'total_scanned': len(txns),
+        'total_anomalies': len(anomalies)
     })

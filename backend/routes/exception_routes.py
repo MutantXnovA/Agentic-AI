@@ -275,3 +275,77 @@ def add_exception_comment(exc_id):
     conn.commit()
     conn.close()
     return jsonify({'message': 'Comment added successfully'})
+
+@exception_bp.route('/<int:exc_id>/approve', methods=['POST'])
+@require_auth
+@require_role([Config.ROLE_SUPER_ADMIN, Config.ROLE_FINANCE_ADMIN, Config.ROLE_FINANCE_MANAGER, Config.ROLE_REVIEWER])
+def approve_exception_resolution(exc_id):
+    """
+    Approves or rejects a proposed exception resolution.
+    Accepts: { 'action': 'approve' | 'reject', 'comments': '...' }
+    """
+    data = request.json or {}
+    action = data.get('action', 'approve').lower()
+    comments = data.get('comments', '')
+    
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    cursor.execute("SELECT * FROM exceptions WHERE id = ?", (exc_id,))
+    exc = cursor.fetchone()
+    if not exc:
+        conn.close()
+        return jsonify({'error': 'Exception not found'}), 404
+        
+    exc_dict = dict(exc)
+    
+    if action == 'approve':
+        new_status = 'Resolved'
+        approval_status = 'Approved'
+        cursor.execute("""
+            UPDATE exceptions 
+            SET status = ?, approval_status = ?, closed_at = CURRENT_TIMESTAMP, closed_by = ?
+            WHERE id = ?
+        """, (new_status, approval_status, g.current_user['id'], exc_id))
+        
+        cursor.execute("""
+            UPDATE approvals 
+            SET status = 'Approved', approved_by = ?, acted_at = CURRENT_TIMESTAMP, comments = COALESCE(?, comments)
+            WHERE exception_id = ? AND status = 'Pending Approval'
+        """, (g.current_user['id'], comments, exc_id))
+        
+        message = 'Exception resolution approved successfully.'
+        log_action = 'APPROVE_EXCEPTION_RESOLUTION'
+    elif action == 'reject':
+        new_status = 'Investigating'
+        approval_status = 'Rejected'
+        cursor.execute("""
+            UPDATE exceptions 
+            SET status = ?, approval_status = ?
+            WHERE id = ?
+        """, (new_status, approval_status, exc_id))
+        
+        cursor.execute("""
+            UPDATE approvals 
+            SET status = 'Rejected', approved_by = ?, acted_at = CURRENT_TIMESTAMP, comments = ?
+            WHERE exception_id = ? AND status = 'Pending Approval'
+        """, (g.current_user['id'], comments or 'Resolution rejected by reviewer.', exc_id))
+        
+        message = 'Exception resolution rejected. Returned to investigating state.'
+        log_action = 'REJECT_EXCEPTION_RESOLUTION'
+    else:
+        conn.close()
+        return jsonify({'error': 'Invalid action. Must be "approve" or "reject".'}), 400
+        
+    conn.commit()
+    conn.close()
+    
+    log_audit_event(
+        action=log_action,
+        entity='exceptions',
+        record_id=str(exc_id),
+        previous_value={'status': exc_dict['status'], 'approval_status': exc_dict['approval_status']},
+        new_value={'status': new_status, 'approval_status': approval_status, 'comments': comments}
+    )
+    
+    return jsonify({'message': message, 'status': new_status, 'approval_status': approval_status})

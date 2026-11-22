@@ -10,7 +10,7 @@ from seed_data import seed_database
 from routes.auth_routes import auth_bp
 from routes.user_routes import user_bp
 from routes.transaction_routes import txn_bp
-from routes.ingestion_routes import ingestion_bp
+from routes.ingestion_routes import ingestion_bp, ingest_direct_bp
 from routes.reconciliation_routes import recon_bp
 from routes.rules_routes import rules_bp
 from routes.exception_routes import exception_bp
@@ -36,6 +36,7 @@ def create_app():
     app.register_blueprint(user_bp)
     app.register_blueprint(txn_bp)
     app.register_blueprint(ingestion_bp)
+    app.register_blueprint(ingest_direct_bp)
     app.register_blueprint(recon_bp)
     app.register_blueprint(rules_bp)
     app.register_blueprint(exception_bp)
@@ -49,11 +50,17 @@ def create_app():
     def serve_frontend():
         return send_from_directory(app.static_folder, 'index.html')
 
+    @app.route('/api/health')
+    def health_check():
+        return jsonify({'status': 'healthy', 'service': 'ReconX Platform', 'version': '1.0.0'}), 200
+
     @app.route('/<path:path>')
     def serve_static(path):
         file_path = os.path.join(app.static_folder, path)
-        if os.path.exists(file_path):
+        if os.path.exists(file_path) and not os.path.isdir(file_path):
             return send_from_directory(app.static_folder, path)
+        if path.startswith('api/'):
+            return jsonify({'error': f'API endpoint /{path} not found'}), 404
         # Fallback to index.html for client-side routing
         return send_from_directory(app.static_folder, 'index.html')
 

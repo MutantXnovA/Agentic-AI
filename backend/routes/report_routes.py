@@ -3,6 +3,7 @@ import io
 from flask import Blueprint, request, jsonify, Response
 from auth import require_auth
 from database import get_db
+from exception_engine import update_sla_statuses
 
 report_bp = Blueprint('reports', __name__, url_prefix='/api/reports')
 
@@ -12,6 +13,7 @@ def get_dashboard_summary():
     """
     Returns enterprise dashboard KPI metrics, filters, and multi-chart dataset.
     """
+    update_sla_statuses()
     conn = get_db()
     cursor = conn.cursor()
     
@@ -35,6 +37,9 @@ def get_dashboard_summary():
         GROUP BY match_status
     """)
     recon_status_chart = [dict(row) for row in cursor.fetchall()]
+    if not recon_status_chart:
+        cursor.execute("SELECT status as match_status, COUNT(*) as count FROM transactions GROUP BY status")
+        recon_status_chart = [dict(row) for row in cursor.fetchall()]
 
     # Chart 2: Exception Ageing Breakdown
     cursor.execute("""

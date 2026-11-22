@@ -1,6 +1,25 @@
 import json
 import re
+from datetime import datetime
 from difflib import SequenceMatcher
+
+def parse_date(date_str) -> datetime:
+    """Robustly parses common financial date and datetime formats."""
+    if not date_str:
+        return None
+    s = str(date_str).strip().replace('T', ' ')
+    if len(s) > 19:
+        s = s[:19]
+    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d', '%d/%m/%Y', '%m/%d/%Y', '%Y/%m/%d', '%d-%m-%Y', '%Y-%m-%d %H:%M'):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    try:
+        from dateutil import parser
+        return parser.parse(date_str)
+    except Exception:
+        return None
 
 def normalize_reference(ref_str: str) -> str:
     """Normalizes reference numbers by removing non-alphanumeric chars and prefixes."""
@@ -27,6 +46,9 @@ def evaluate_pair(txn_a: dict, txn_b: dict, rule: dict) -> tuple[bool, float, di
     if isinstance(match_fields, str):
         match_fields = json.loads(match_fields)
         
+    if not match_fields:
+        return False, 0.0, {'amount_diff': 0.0, 'date_diff_days': 0, 'field_scores': {}}
+
     date_tol_days = rule.get('date_tolerance_days', 0)
     amount_tol = rule.get('amount_tolerance', 0.0)
     currency_tol = rule.get('currency_tolerance', 1) # 1 means currency must match
@@ -39,16 +61,15 @@ def evaluate_pair(txn_a: dict, txn_b: dict, rule: dict) -> tuple[bool, float, di
     }
     
     # Calculate Date Difference
-    try:
-        from datetime import datetime
-        d_a = datetime.strptime(txn_a['txn_date'][:10], '%Y-%m-%d')
-        d_b = datetime.strptime(txn_b['txn_date'][:10], '%Y-%m-%d')
+    d_a = parse_date(txn_a.get('txn_date'))
+    d_b = parse_date(txn_b.get('txn_date'))
+    if d_a and d_b:
         diff_details['date_diff_days'] = abs((d_a - d_b).days)
-    except Exception:
+    else:
         diff_details['date_diff_days'] = 0
 
     # 1. Currency Check
-    if currency_tol and txn_a['currency'] != txn_b['currency']:
+    if currency_tol and txn_a.get('currency') != txn_b.get('currency'):
         return False, 0.0, diff_details
 
     # 2. Debit/Credit Sign Check (Debit matches Credit or same direction depending on multi-source setup)

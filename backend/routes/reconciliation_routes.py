@@ -43,9 +43,11 @@ def get_reconciliation_runs():
     return jsonify({'runs': runs})
 
 @recon_bp.route('/results', methods=['GET'])
+@recon_bp.route('/results/<int:run_id>', methods=['GET'])
 @require_auth
-def get_reconciliation_results():
-    run_id = request.args.get('run_id')
+def get_reconciliation_results(run_id=None):
+    if run_id is None:
+        run_id = request.args.get('run_id')
     match_status = request.args.get('match_status')
     
     conn = get_db()

@@ -80,5 +80,6 @@ async function renderReportsView() {
 }
 
 function exportReport(reportType) {
-  window.open(`/api/reports/export?type=${reportType}`, '_blank');
+  const tokenParam = state.token ? `&token=${encodeURIComponent(state.token)}` : '';
+  window.open(`/api/reports/export?type=${reportType}${tokenParam}`, '_blank');
 }

@@ -88,6 +88,20 @@ def create_exception_for_discrepancy(conn, txn_id: int, recon_res_id: int, exc_t
         'due_date': due_date.strftime('%Y-%m-%d %H:%M:%S')
     }
 
+def parse_timestamp(ts) -> datetime:
+    """Safely parses SQLite timestamps or ISO date strings."""
+    if not ts:
+        return None
+    s = str(ts).strip().replace('T', ' ')
+    if len(s) > 19:
+        s = s[:19]
+    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d', '%d/%m/%Y', '%m/%d/%Y'):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    return None
+
 def update_sla_statuses():
     """Batch updates SLA Statuses (Within SLA, At Risk, SLA Breached) and ageing days for all open exceptions."""
     conn = None
@@ -102,18 +116,17 @@ def update_sla_statuses():
         now = datetime.now()
         
         for exc in open_exceptions:
-            try:
-                created_at = datetime.strptime(exc['created_at'][:19], '%Y-%m-%d %H:%M:%S') if ' ' in exc['created_at'] else datetime.strptime(exc['created_at'][:10], '%Y-%m-%d')
-                due_date = datetime.strptime(exc['due_date'][:19], '%Y-%m-%d %H:%M:%S') if ' ' in exc['due_date'] else datetime.strptime(exc['due_date'][:10], '%Y-%m-%d')
-            except (ValueError, TypeError):
+            created_at = parse_timestamp(exc['created_at'])
+            due_date = parse_timestamp(exc['due_date'])
+            if not created_at or not due_date:
                 continue
             
-            ageing_days = (now - created_at).days
+            ageing_days = max(0, (now - created_at).days)
             
             sla_status = 'Within SLA'
             if now > due_date:
                 sla_status = 'SLA Breached'
-            elif (due_date - now).total_seconds() < 7200: # Within 2 hours of breach
+            elif 0 <= (due_date - now).total_seconds() < 7200: # Within 2 hours of breach
                 sla_status = 'At Risk'
                 
             cursor.execute("UPDATE exceptions SET sla_status = ?, ageing_days = ? WHERE id = ?", (sla_status, ageing_days, exc['id']))

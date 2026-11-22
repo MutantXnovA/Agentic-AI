@@ -5,8 +5,18 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'backend')))
 
 from rule_engine import evaluate_pair, normalize_reference, fuzzy_ratio
+from app import create_app
+from database import get_db
+from reconciliation_engine import run_reconciliation
 
 class TestReconciliationMatchingEngine(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = create_app()
+        cls.client = cls.app.test_client()
+        res = cls.client.post('/api/auth/demo-login')
+        cls.token = res.get_json()['token']
 
     def test_normalize_reference(self):
         self.assertEqual(normalize_reference('REF12345'), '12345')
@@ -59,6 +69,24 @@ class TestReconciliationMatchingEngine(unittest.TestCase):
         
         is_match, score, diff = evaluate_pair(txn_a, txn_b, rule)
         self.assertFalse(is_match)
+
+    def test_reconciliation_results_endpoints(self):
+        # Query results list
+        res = self.client.get('/api/reconciliation/results', headers={'Authorization': f'Bearer {self.token}'})
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertIn('results', data)
+
+        # Query results by run_id path parameter
+        res_run = self.client.get('/api/reconciliation/results/1', headers={'Authorization': f'Bearer {self.token}'})
+        self.assertEqual(res_run.status_code, 200)
+
+    def test_reconciliation_run_execution(self):
+        res = self.client.post('/api/reconciliation/run', headers={'Authorization': f'Bearer {self.token}'}, json={})
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertIn('summary', data)
+        self.assertIn('matched_count', data['summary'])
 
 if __name__ == '__main__':
     unittest.main()

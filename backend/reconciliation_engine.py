@@ -41,9 +41,9 @@ def run_reconciliation(user_id: int, source_a_id: int = None, source_b_id: int =
     cursor.execute(query_b, params_b)
     txns_b = [dict(row) for row in cursor.fetchall()]
 
-    # If source_a_id and source_b_id were not specified, split pool into two distinct source types
+    # If source_a_id and source_b_id were not specified, split pool into two distinct source types deterministically
     if not source_a_id and not source_b_id and txns_a:
-        sources = list(set([t['source_id'] for t in txns_a]))
+        sources = sorted(list(set([t['source_id'] for t in txns_a])))
         if len(sources) >= 2:
             s_a = sources[0]
             s_b = sources[1]
@@ -114,24 +114,27 @@ def run_reconciliation(user_id: int, source_a_id: int = None, source_b_id: int =
         """, (res['run_id'], res['source_a_id'], res['source_b_id'], res['match_status'], res['matched_rule_id'], res['match_score'], res['amount_diff'], res['date_diff_days']))
         recon_res_id = cursor.lastrowid
 
-        # Update transactions status
-        is_fully_matched = 1 if res['match_status'] == 'Matched' else 0
-        cursor.execute("UPDATE transactions SET is_matched = ?, status = ? WHERE id IN (?, ?)", 
-                       (is_fully_matched, res['match_status'], res['source_a_id'], res['source_b_id']))
+        # Update transactions status - both transactions are paired
+        cursor.execute("UPDATE transactions SET is_matched = 1, status = ? WHERE id IN (?, ?)", 
+                       (res['match_status'], res['source_a_id'], res['source_b_id']))
                        
-        # Auto-create exception if amount mismatch or date mismatch
+        # Auto-create exception if amount mismatch or date mismatch (check for existing to prevent duplicate exceptions)
         if res['match_status'] in ['Amount Mismatch', 'Date Mismatch']:
             exc_type = 'Amount Mismatch' if res['match_status'] == 'Amount Mismatch' else 'Date Mismatch'
-            create_exception_for_discrepancy(
-                conn=conn,
-                txn_id=res['source_a_id'],
-                recon_res_id=recon_res_id,
-                exc_type=exc_type,
-                amount=res['amount_diff'],
-                currency=res['txn_a']['currency'],
-                description=f"{exc_type}: Source A amount {res['txn_a']['amount']} {res['txn_a']['currency']} vs Source B amount {res['txn_b']['amount']} {res['txn_b']['currency']} (Diff: {res['amount_diff']})"
-            )
-            exceptions_created += 1
+            cursor.execute("SELECT id FROM exceptions WHERE recon_result_id = ? OR (transaction_id = ? AND exception_type = ? AND status NOT IN ('Closed', 'Resolved'))", 
+                           (recon_res_id, res['source_a_id'], exc_type))
+            existing_exc = cursor.fetchone()
+            if not existing_exc:
+                create_exception_for_discrepancy(
+                    conn=conn,
+                    txn_id=res['source_a_id'],
+                    recon_res_id=recon_res_id,
+                    exc_type=exc_type,
+                    amount=res['amount_diff'],
+                    currency=res['txn_a']['currency'],
+                    description=f"{exc_type}: Source A amount {res['txn_a']['amount']} {res['txn_a']['currency']} vs Source B amount {res['txn_b']['amount']} {res['txn_b']['currency']} (Diff: {res['amount_diff']})"
+                )
+                exceptions_created += 1
 
     # 5. Handle remaining unmatched transactions in Source A and Source B
     unmatched_a = [t for t in txns_a if t['id'] not in matched_a_ids]
@@ -145,18 +148,20 @@ def run_reconciliation(user_id: int, source_a_id: int = None, source_b_id: int =
         recon_res_id = cursor.lastrowid
         cursor.execute("UPDATE transactions SET status = 'Unmatched' WHERE id = ?", (t_un['id'],))
         
-        # Create Exception for Unmatched Transaction
-        create_exception_for_discrepancy(
-            conn=conn,
-            txn_id=t_un['id'],
-            recon_res_id=recon_res_id,
-            exc_type='Missing Transaction',
-            amount=t_un['amount'],
-            currency=t_un['currency'],
-            description=f"Transaction {t_un['external_txn_id']} present in Source A but missing in Source B."
-        )
+        # Check if exception already exists for this unmatched transaction
+        cursor.execute("SELECT id FROM exceptions WHERE transaction_id = ? AND exception_type = 'Missing Transaction' AND status NOT IN ('Closed', 'Resolved')", (t_un['id'],))
+        if not cursor.fetchone():
+            create_exception_for_discrepancy(
+                conn=conn,
+                txn_id=t_un['id'],
+                recon_res_id=recon_res_id,
+                exc_type='Missing Transaction',
+                amount=t_un['amount'],
+                currency=t_un['currency'],
+                description=f"Transaction {t_un['external_txn_id']} present in Source A but missing in Source B."
+            )
+            exceptions_created += 1
         unmatched_count += 1
-        exceptions_created += 1
 
     for t_un in unmatched_b:
         cursor.execute("""
@@ -166,17 +171,20 @@ def run_reconciliation(user_id: int, source_a_id: int = None, source_b_id: int =
         recon_res_id = cursor.lastrowid
         cursor.execute("UPDATE transactions SET status = 'Unmatched' WHERE id = ?", (t_un['id'],))
         
-        create_exception_for_discrepancy(
-            conn=conn,
-            txn_id=t_un['id'],
-            recon_res_id=recon_res_id,
-            exc_type='Missing Transaction',
-            amount=t_un['amount'],
-            currency=t_un['currency'],
-            description=f"Transaction {t_un['external_txn_id']} present in Source B but missing in Source A."
-        )
+        # Check if exception already exists for this unmatched transaction
+        cursor.execute("SELECT id FROM exceptions WHERE transaction_id = ? AND exception_type = 'Missing Transaction' AND status NOT IN ('Closed', 'Resolved')", (t_un['id'],))
+        if not cursor.fetchone():
+            create_exception_for_discrepancy(
+                conn=conn,
+                txn_id=t_un['id'],
+                recon_res_id=recon_res_id,
+                exc_type='Missing Transaction',
+                amount=t_un['amount'],
+                currency=t_un['currency'],
+                description=f"Transaction {t_un['external_txn_id']} present in Source B but missing in Source A."
+            )
+            exceptions_created += 1
         unmatched_count += 1
-        exceptions_created += 1
 
     # Update Reconciliation Run Record
     cursor.execute("""

@@ -52,18 +52,53 @@ def analyze_exception_root_cause(exc_type: str, description: str, amount: float,
 
 def detect_anomalies(transactions: list) -> list:
     """
-    Identifies unusual transactions (e.g. unusually round amounts, off-peak hours, duplicate references).
+    Identifies unusual transactions (e.g. unusually round amounts, extreme outliers, duplicate references).
     """
     anomalies = []
+    seen_refs = {}
     for t in transactions:
-        amount = float(t.get('amount', 0))
-        # Large round numbers
-        if amount > 5000 and amount % 1000 == 0:
+        try:
+            amount = float(t.get('amount', 0))
+        except (ValueError, TypeError):
+            amount = 0.0
+            
+        ext_id = t.get('external_txn_id', '')
+        ref = t.get('ref_number', '')
+        t_id = t.get('id')
+        
+        # 1. Large round numbers
+        if amount >= 5000 and (amount % 1000 == 0 or amount % 500 == 0):
             anomalies.append({
-                'txn_id': t.get('id'),
-                'external_txn_id': t.get('external_txn_id'),
+                'txn_id': t_id,
+                'external_txn_id': ext_id,
                 'anomaly_type': 'Unusual Round High Value',
-                'severity': 'Medium',
-                'reason': f"Transaction amount ${amount:,.2f} is an exact multiple of 1,000 above $5,000."
+                'severity': 'High' if amount >= 10000 else 'Medium',
+                'reason': f"Transaction amount ${amount:,.2f} is an exact multiple of 500/1,000 above $5,000 threshold."
             })
+            
+        # 2. Outlier extreme high amounts
+        if amount >= 50000:
+            anomalies.append({
+                'txn_id': t_id,
+                'external_txn_id': ext_id,
+                'anomaly_type': 'High Value Outlier',
+                'severity': 'Critical',
+                'reason': f"Transaction amount ${amount:,.2f} exceeds standard risk threshold of $50,000."
+            })
+            
+        # 3. Duplicate references across distinct transaction IDs
+        if ref and ref != 'N/A':
+            if ref in seen_refs:
+                prev_t = seen_refs[ref]
+                if prev_t.get('external_txn_id') != ext_id:
+                    anomalies.append({
+                        'txn_id': t_id,
+                        'external_txn_id': ext_id,
+                        'anomaly_type': 'Duplicate Reference',
+                        'severity': 'High',
+                        'reason': f"Reference {ref} is reused by both {ext_id} and {prev_t.get('external_txn_id')}."
+                    })
+            else:
+                seen_refs[ref] = t
+                
     return anomalies

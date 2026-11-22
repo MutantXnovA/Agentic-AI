@@ -1,3 +1,4 @@
+import os
 import hashlib
 import secrets
 import jwt
@@ -10,15 +11,23 @@ from database import get_db
 import firebase_admin
 from firebase_admin import credentials, auth as firebase_auth
 
-# Initialize Firebase Admin App
+# Initialize Firebase Admin App (gracefully handle missing serviceAccountKey.json)
+firebase_app = None
 try:
-    firebase_admin.get_app()
+    firebase_app = firebase_admin.get_app()
 except ValueError:
-    import os
-    # Assuming auth.py is in backend folder where serviceAccountKey.json is
     key_path = os.path.join(os.path.dirname(__file__), 'serviceAccountKey.json')
-    cred = credentials.Certificate(key_path)
-    firebase_admin.initialize_app(cred)
+    if os.path.exists(key_path):
+        try:
+            cred = credentials.Certificate(key_path)
+            firebase_app = firebase_admin.initialize_app(cred)
+            print(f"[Auth] Firebase Admin SDK initialized successfully from {key_path}")
+        except Exception as e:
+            print(f"[Auth] Warning: Failed to initialize Firebase Admin SDK: {e}")
+            firebase_app = None
+    else:
+        print("[Auth] Notice: backend/serviceAccountKey.json not found. Operating with local JWT authentication.")
+        firebase_app = None
 
 def hash_password(password: str, salt: str = None) -> tuple[str, str]:
     """Generates a salted SHA-256 hash for password storage."""
@@ -56,7 +65,10 @@ def decode_jwt(token: str) -> dict:
         return None
 
 def require_auth(f):
-    """Flask decorator ensuring request has a valid Bearer JWT token from Firebase."""
+    """
+    Flask decorator ensuring request has a valid Bearer token.
+    Supports both ReconX local JWT tokens and Firebase ID tokens.
+    """
     @wraps(f)
     def decorated_function(*args, **kwargs):
         auth_header = request.headers.get('Authorization')
@@ -70,39 +82,53 @@ def require_auth(f):
         if not token:
             return jsonify({'error': 'Authentication required. Missing Bearer token.'}), 401
             
-        try:
-            # Verify Firebase ID token
-            decoded_token = firebase_auth.verify_id_token(token)
-            email = decoded_token.get('email')
-            uid = decoded_token.get('uid')
-            
-            # Look up user in local database
+        # 1. First attempt to decode as ReconX local JWT token
+        payload = decode_jwt(token)
+        if payload and 'id' in payload:
             conn = get_db()
             cursor = conn.cursor()
-            cursor.execute("SELECT * FROM users WHERE email = ?", (email,))
+            cursor.execute("SELECT * FROM users WHERE id = ? AND is_active = 1", (payload['id'],))
             user = cursor.fetchone()
-            
-            if not user:
-                # Auto-create user if they registered via Firebase
-                username = email.split('@')[0]
-                full_name = username.capitalize()
-                cursor.execute("""
-                    INSERT INTO users (username, email, password_hash, salt, full_name, role, department, is_active)
-                    VALUES (?, ?, 'firebase_auth', 'firebase_auth', ?, 'super_admin', 'Finance Operations', 1)
-                """, (username, email, full_name))
-                conn.commit()
-                user_id = cursor.lastrowid
+            conn.close()
+            if user:
+                g.current_user = dict(user)
+                return f(*args, **kwargs)
+
+        # 2. If not a local JWT, attempt Firebase ID token verification if Firebase Admin is active
+        if firebase_app:
+            try:
+                decoded_token = firebase_auth.verify_id_token(token)
+                email = decoded_token.get('email')
+                uid = decoded_token.get('uid')
                 
-                cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+                # Look up user in local database
+                conn = get_db()
+                cursor = conn.cursor()
+                cursor.execute("SELECT * FROM users WHERE email = ?", (email,))
                 user = cursor.fetchone()
                 
-            conn.close()
-            g.current_user = dict(user)
-            
-        except Exception as e:
-            return jsonify({'error': f'Invalid or expired token. Please log in again. Details: {str(e)}'}), 401
-            
-        return f(*args, **kwargs)
+                if not user:
+                    # Auto-create user if they registered via Firebase
+                    username = email.split('@')[0] if email else f"user_{uid[:8]}"
+                    full_name = username.capitalize()
+                    cursor.execute("""
+                        INSERT INTO users (username, email, password_hash, salt, full_name, role, department, is_active)
+                        VALUES (?, ?, 'firebase_auth', 'firebase_auth', ?, 'super_admin', 'Finance Operations', 1)
+                    """, (username, email, full_name))
+                    conn.commit()
+                    user_id = cursor.lastrowid
+                    
+                    cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+                    user = cursor.fetchone()
+                    
+                conn.close()
+                if user and user['is_active']:
+                    g.current_user = dict(user)
+                    return f(*args, **kwargs)
+            except Exception as e:
+                return jsonify({'error': f'Invalid or expired token. Details: {str(e)}'}), 401
+
+        return jsonify({'error': 'Invalid or expired token. Please log in again.'}), 401
     return decorated_function
 
 def require_role(allowed_roles: list):

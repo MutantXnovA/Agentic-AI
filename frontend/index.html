@@ -11,13 +11,37 @@
 
 <body>
 
+  <!-- Notice shown only if opened directly via File Explorer (file://) -->
+  <div id="file-protocol-warning" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:#0c0f17; z-index:999999; color:#f1f5f9; font-family:system-ui,-apple-system,sans-serif; padding:40px; text-align:center;">
+    <div style="max-width:600px; margin:60px auto; background:#161d2b; border:1px solid #334155; border-radius:12px; padding:32px; box-shadow:0 20px 40px rgba(0,0,0,0.6);">
+      <div style="font-size:48px; margin-bottom:16px;">⚡</div>
+      <h2 style="font-size:22px; font-weight:700; margin-bottom:12px; color:#ffffff;">ReconX Enterprise Platform</h2>
+      <p style="color:#94a3b8; line-height:1.6; margin-bottom:24px;">
+        ReconX is a full-stack financial reconciliation platform powered by a Python Flask REST API and SQLite database. It cannot run directly from File Explorer via <code style="background:#0c0f17; padding:2px 6px; border-radius:4px; color:#f87171;">file://</code> due to browser CORS and ES module restrictions.
+      </p>
+      <div style="text-align:left; background:#0c0f17; border-radius:8px; padding:16px; margin-bottom:24px; font-size:14px; line-height:1.7;">
+        <strong>How to launch ReconX:</strong><br>
+        1. Double-click <code style="color:#38bdf8;">start_reconx.bat</code> in the project folder, <em>OR</em><br>
+        2. Run <code style="color:#38bdf8;">cd backend &amp;&amp; python app.py</code> in terminal<br>
+        3. Access at <a href="http://127.0.0.1:5000" style="color:#60a5fa; text-decoration:underline;">http://127.0.0.1:5000</a>
+      </div>
+      <a href="http://127.0.0.1:5000" style="display:inline-block; background:#2563eb; color:#ffffff; padding:12px 28px; border-radius:8px; font-weight:600; text-decoration:none; box-shadow:0 4px 12px rgba(37,99,235,0.4);">Launch http://127.0.0.1:5000</a>
+    </div>
+  </div>
+  <script>
+    if (window.location.protocol === 'file:') {
+      document.getElementById('file-protocol-warning').style.display = 'block';
+      setTimeout(function() { window.location.href = 'http://127.0.0.1:5000'; }, 800);
+    }
+  </script>
+
   <div id="app-layout">
 
     <!-- Sidebar Navigation -->
     <aside class="sidebar">
       <div class="brand-header">
         <div class="brand-logo">R</div>
-        <span class="brand-title">LOru</span>
+        <span class="brand-title">ReconX</span>
         <span class="brand-badge">FINTECH</span>
       </div>
 

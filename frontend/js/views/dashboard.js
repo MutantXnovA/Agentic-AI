@@ -138,17 +138,23 @@ function drawDonutChart(data) {
     const percentage = (d.count / total) * 100;
     const angle = (d.count / total) * 360;
 
-    const x1 = 100 + 70 * Math.cos(Math.PI * currentAngle / 180);
-    const y1 = 100 + 70 * Math.sin(Math.PI * currentAngle / 180);
+    if (percentage >= 99.9) {
+      slices += `<circle cx="100" cy="100" r="70" fill="${color}" opacity="0.9" />`;
+    } else {
+      const effAngle = Math.min(angle, 359.99);
+      const x1 = 100 + 70 * Math.cos(Math.PI * currentAngle / 180);
+      const y1 = 100 + 70 * Math.sin(Math.PI * currentAngle / 180);
 
-    const endAngle = currentAngle + angle;
-    const x2 = 100 + 70 * Math.cos(Math.PI * endAngle / 180);
-    const y2 = 100 + 70 * Math.sin(Math.PI * endAngle / 180);
+      const endAngle = currentAngle + effAngle;
+      const x2 = 100 + 70 * Math.cos(Math.PI * endAngle / 180);
+      const y2 = 100 + 70 * Math.sin(Math.PI * endAngle / 180);
 
-    const largeArc = angle > 180 ? 1 : 0;
-    const pathData = `M 100 100 L ${x1} ${y1} A 70 70 0 ${largeArc} 1 ${x2} ${y2} Z`;
+      const largeArc = effAngle > 180 ? 1 : 0;
+      const pathData = `M 100 100 L ${x1} ${y1} A 70 70 0 ${largeArc} 1 ${x2} ${y2} Z`;
 
-    slices += `<path d="${pathData}" fill="${color}" opacity="0.9"></path>`;
+      slices += `<path d="${pathData}" fill="${color}" opacity="0.9"></path>`;
+      currentAngle = endAngle;
+    }
     legendHtml += `
       <div style="display: flex; align-items: center; gap: 8px; font-size: 12px;">
         <span style="width: 10px; height: 10px; background: ${color}; border-radius: 2px;"></span>
@@ -156,7 +162,6 @@ function drawDonutChart(data) {
         <strong style="color: var(--text-main);">${d.count} (${percentage.toFixed(1)}%)</strong>
       </div>
     `;
-    currentAngle = endAngle;
   });
 
   legendHtml += '</div>';

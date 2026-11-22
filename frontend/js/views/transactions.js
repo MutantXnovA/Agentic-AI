@@ -13,7 +13,8 @@ async function renderTransactionsView() {
         <h1 class="page-title">Transaction Repository</h1>
         <p class="page-subtitle">Multi-source financial transaction master ledger with side-by-side reconciliation comparison</p>
       </div>
-      <div>
+      <div style="display: flex; gap: 8px;">
+        <button class="btn btn-secondary" onclick="openAnomaliesModal()"><i class="fa-solid fa-wand-magic-sparkles" style="color: #f59e0b;"></i> AI Anomaly Detector</button>
         <button class="btn btn-secondary" onclick="exportTransactionsCSV()"><i class="fa-solid fa-download"></i> Export CSV</button>
       </div>
     </div>
@@ -198,5 +199,40 @@ async function viewSideBySideComparison(txnId) {
 }
 
 function exportTransactionsCSV() {
-  window.open('/api/reports/export?type=transactions', '_blank');
+  const tokenParam = state.token ? `&token=${encodeURIComponent(state.token)}` : '';
+  window.open(`/api/reports/export?type=transactions${tokenParam}`, '_blank');
+}
+
+async function openAnomaliesModal() {
+  openModal('AI Transaction Anomaly Scanner', '<div style="text-align: center; padding: 20px;"><i class="fa-solid fa-spinner fa-spin"></i> Running heuristic anomaly detection model across ledger...</div>');
+  
+  const res = await apiRequest('/api/transactions/anomalies');
+  if (!res) return;
+
+  const anomalies = res.anomalies || [];
+  let html = '';
+  if (anomalies.length === 0) {
+    html = `<div style="text-align: center; padding: 20px; color: var(--success);"><i class="fa-solid fa-circle-check fa-2x"></i><p style="margin-top: 10px;">No transaction anomalies detected across ${res.total_scanned} records.</p></div>`;
+  } else {
+    html = `
+      <div style="margin-bottom: 12px; font-size: 13px; color: var(--text-muted);">
+        Scanned <strong>${res.total_scanned}</strong> transactions. Flagged <strong style="color: var(--warning);">${res.total_anomalies} anomalous items</strong> requiring review:
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px; max-height: 380px; overflow-y: auto;">
+        ${anomalies.map(a => `
+          <div style="background: var(--bg-sidebar); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+              <span style="font-weight: 700; color: var(--primary); font-family: var(--font-mono);">${a.external_txn_id}</span>
+              <span class="badge ${a.severity === 'Critical' ? 'badge-critical' : 'badge-high'}">${a.anomaly_type}</span>
+            </div>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">${a.reason}</p>
+            ${a.txn_id ? `<button class="btn btn-secondary" style="font-size: 11px; padding: 2px 8px;" onclick="closeModal(); viewSideBySideComparison(${a.txn_id});"><i class="fa-solid fa-columns"></i> Inspect Transaction</button>` : ''}
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  const footer = `<button class="btn btn-primary" onclick="closeModal()">Done</button>`;
+  openModal('AI Transaction Anomaly Scanner', html, footer);
 }

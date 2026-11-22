@@ -153,6 +153,17 @@ async function viewExceptionDetail(excId) {
     </div>
 
     <!-- Resolution & Manager Approval Form -->
+    ${e.approval_status === 'Pending Approval' ? `
+      <div style="background: rgba(245, 158, 11, 0.15); border: 1px solid #f59e0b; border-radius: var(--radius-md); padding: 16px; margin-bottom: 20px;">
+        <h4 style="color: #f59e0b; margin-bottom: 8px;"><i class="fa-solid fa-stamp"></i> Manager Approval Required</h4>
+        <p style="font-size: 13px; margin-bottom: 12px;">This high-value / critical discrepancy is pending sign-off. Proposed resolution: <em>"${e.resolution_summary || 'Resolution submitted'}"</em></p>
+        <div style="display: flex; gap: 10px;">
+          <button class="btn btn-success" onclick="approveExceptionAction(${e.id}, 'approve')"><i class="fa-solid fa-check"></i> Approve Resolution</button>
+          <button class="btn btn-danger" onclick="approveExceptionAction(${e.id}, 'reject')"><i class="fa-solid fa-xmark"></i> Reject Resolution</button>
+        </div>
+      </div>
+    ` : ''}
+
     <div style="background: var(--bg-input); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 16px; margin-bottom: 20px;">
       <h4 style="margin-bottom: 12px;"><i class="fa-solid fa-check-double"></i> Propose Resolution / Update Status</h4>
       <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -221,5 +232,22 @@ async function addCommentToException(excId) {
   if (res) {
     showToast('Comment added to exception log', 'success');
     viewExceptionDetail(excId);
+  }
+}
+
+async function approveExceptionAction(excId, action) {
+  const defaultMsg = action === 'approve' ? 'Approved by financial manager.' : 'Resolution rejected, requires additional evidence.';
+  const comments = prompt(action === 'approve' ? 'Optional manager approval comment:' : 'Enter reason for rejection:', defaultMsg);
+  if (comments === null) return; // User cancelled prompt
+
+  const res = await apiRequest(`/api/exceptions/${excId}/approve`, 'POST', {
+    action: action,
+    comments: comments
+  });
+
+  if (res) {
+    showToast(res.message, 'success');
+    closeModal();
+    renderExceptionsView();
   }
 }
