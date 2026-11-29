@@ -1,0 +1,63 @@
+Txn ID,Date,Narration,Chq./Ref.No.,Withdrawal Amt.,Deposit Amt.,Closing Balance,Party
+BK0001,02/11/2026,NEFT Payment to BlueRiver Consultants,UTIBN202600100026,"1,31,196.38",,"23,68,803.62",BlueRiver Consultants
+BK0002,02/11/2026,NEFT Receipt from Kaveri Traders,UTIBN202600101589,,"2,25,346.01","25,94,149.63",Kaveri Traders
+BK0003,03/11/2026,NEFT Receipt from Ganesh Electricals,UTIBN202600100065,,"3,58,448.82","29,52,598.45",Ganesh Electricals
+BK0004,03/11/2026,NEFT Payment to Vistara Events,UTIBN202600101640,"1,85,773.95",,"27,66,824.50",Vistara Events
+BK0005,04/11/2026,NEFT Receipt from Shree Balaji Hardware,UTIBN202600100149,,"2,21,385.52","29,88,210.02",Shree Balaji Hardware
+BK0006,04/11/2026,NEFT Receipt from Vistara Events,UTIBN202600101707,,"2,77,286.59","32,65,496.61",Vistara Events
+BK0007,05/11/2026,NEFT Payment to Kaveri Traders,UTIBN202600100235,"1,79,232.52",,"30,86,264.09",Kaveri Traders
+BK0008,05/11/2026,NEFT Receipt from Sahyadri Logistics,UTIBN202600101775,,"3,69,178.38","34,55,442.47",Sahyadri Logistics
+BK0009,05/11/2026,RTGS Payment to BlueRiver Consultants,UTIBN202600102036,"22,640.34",,"34,32,802.13",BlueRiver Consultants
+BK0010,06/11/2026,NEFT Receipt from Lotus Packaging Pvt Ltd,UTIBN202600100260,,"1,18,459.88","35,51,262.01",Lotus Packaging Pvt Ltd
+BK0011,06/11/2026,NEFT Receipt from BlueRiver Consultants,UTIBN202600101857,,"1,83,235.98","37,34,497.99",BlueRiver Consultants
+BK0012,06/11/2026,RTGS Payment to Ganesh Electricals,UTIBN202600102143,"1,28,809.88",,"36,05,688.11",Ganesh Electricals
+BK0013,06/11/2026,NEFT Receipt from Nilgiri Foods (net of charges),UTIBN202600102371,,"3,31,237.72","39,36,925.83",Nilgiri Foods
+BK0014,07/11/2026,NEFT Receipt from Deccan Courier Services,UTIBN202600100272,,"3,26,831.26","42,63,757.09",Deccan Courier Services
+BK0015,07/11/2026,NEFT Receipt from Gupta & Sons,UTIBN202600101946,,"3,18,539.39","45,82,296.48",Gupta & Sons
+BK0016,07/11/2026,NEFT Receipt from Ganesh Electricals (net of charges),UTIBN202600102219,,"3,23,967.29","49,06,263.77",Ganesh Electricals
+BK0017,07/11/2026,NEFT Payment to Lotus Packaging Pvt Ltd,UTIBN202600102395,"1,58,792.45",,"47,47,471.32",Lotus Packaging Pvt Ltd
+BK0018,07/11/2026,NEFT Payment to Gupta & Sons,UTIBN202600102613,"31,606.78",,"47,15,864.54",Gupta & Sons
+BK0019,07/11/2026,NEFT Payment to Gupta & Sons,UTIBN202600102613,"31,606.78",,"46,84,257.76",Gupta & Sons
+BK0020,08/11/2026,Interest on savings,HDFCN202600103096,,"1,245.50","46,85,503.26",HDFC Bank
+BK0021,08/11/2026,NEFT Receipt from Nilgiri Foods,UTIBN202600100369,,"1,29,122.08","48,14,625.34",Nilgiri Foods
+BK0022,09/11/2026,NEFT Receipt from Aarav Textiles,UTIBN202600100424,,"3,92,065.38","52,06,690.72",Aarav Textiles
+BK0023,09/11/2026,NEFT Payment to Vistara Events,UTIBN202600102450,"2,60,277.62",,"49,46,413.10",Vistara Events
+BK0024,09/11/2026,NEFT Payment to Aarav Textiles,UTIBN202600102464,"2,06,603.20",,"47,39,809.90",Aarav Textiles
+BK0025,10/11/2026,NEFT Receipt from Shree Balaji Hardware,UTIBN202600100500,,"2,56,898.40","49,96,708.30",Shree Balaji Hardware
+BK0026,10/11/2026,RTGS Payment to Aarav Textiles,UTIBN202600102132,"3,04,276.26",,"46,92,432.04",Aarav Textiles
+BK0027,11/11/2026,NEFT Receipt from Meridian Software Services,UTIBN202600100522,,"2,25,192.96","49,17,625.00",Meridian Software Services
+BK0028,11/11/2026,NEFT Receipt from Vistara Events (net of charges),UTIBN202600102294,,"1,93,623.70","51,11,248.70",Vistara Events
+BK0029,12/11/2026,Bank charges - NEFT/RTGS,HDFCN202600102948,590.00,,"51,10,658.70",HDFC Bank
+BK0030,12/11/2026,NEFT Receipt from Deccan Courier Services,UTIBN202600100591,,"60,650.90","51,71,309.60",Deccan Courier Services
+BK0031,12/11/2026,NEFT Receipt from Sahyadri Logistics part 1,UTIBN202600102722,,"2,71,959.60","54,43,269.20",Sahyadri Logistics
+BK0032,13/11/2026,NEFT Receipt from Aarav Textiles,UTIBN202600100605,,"3,39,878.74","57,83,147.94",Aarav Textiles
+BK0033,13/11/2026,NEFT Receipt from Sahyadri Logistics part 2,UTIBN202600102803,,"1,81,306.40","59,64,454.34",Sahyadri Logistics
+BK0034,14/11/2026,NEFT Receipt from Nilgiri Foods,UTIBN202600100675,,"1,71,775.91","61,36,230.25",Nilgiri Foods
+BK0035,14/11/2026,NEFT Receipt from Orchid Healthcare Supplies,UTIBN202600101817,,"81,861.71","62,18,091.96",Orchid Healthcare Supplies
+BK0036,15/11/2026,NEFT Receipt from Vistara Events,UTIBN202600100700,,"1,73,050.11","63,91,142.07",Vistara Events
+BK0037,15/11/2026,NEFT Payment to Ganesh Electricals,UTIBN202600102703,"20,138.85",,"63,71,003.22",Ganesh Electricals
+BK0038,15/11/2026,NEFT Payment to Ganesh Electricals,UTIBN202600102703,"20,138.85",,"63,50,864.37",Ganesh Electricals
+BK0039,16/11/2026,NEFT Receipt from Meridian Software Services,UTIBN202600100761,,"3,67,118.08","67,17,982.45",Meridian Software Services
+BK0040,17/11/2026,NEFT Payment to Pune Office Supplies,UTIBN202600100844,"3,70,862.08",,"63,47,120.37",Pune Office Supplies
+BK0041,17/11/2026,NEFT Receipt from Kaveri Traders,UTIBN202600101846,,"1,82,510.95","65,29,631.32",Kaveri Traders
+BK0042,17/11/2026,NEFT Receipt from Vistara Events,UTIBN202600102583,,"2,30,789.20","67,60,420.52",Vistara Events
+BK0043,17/11/2026,NEFT Payment to Orchid Healthcare Supplies part 1,UTIBN202600102839,"5,06,490.60",,"62,53,929.92",Orchid Healthcare Supplies
+BK0044,18/11/2026,NEFT Payment to Sahyadri Logistics,UTIBN202600100928,"93,687.32",,"61,60,242.60",Sahyadri Logistics
+BK0045,18/11/2026,NEFT Receipt from Pune Office Supplies,UTIBN202600101794,,"2,61,176.55","64,21,419.15",Pune Office Supplies
+BK0046,18/11/2026,NEFT Receipt from Deccan Courier Services (net of charges),UTIBN202600102191,,"79,433.62","65,00,852.77",Deccan Courier Services
+BK0047,18/11/2026,NEFT Payment to Orchid Healthcare Supplies part 2,UTIBN202600102932,"3,37,660.40",,"61,63,192.37",Orchid Healthcare Supplies
+BK0048,19/11/2026,NEFT Receipt from Lotus Packaging Pvt Ltd,UTIBN202600101005,,"3,55,295.74","65,18,488.11",Lotus Packaging Pvt Ltd
+BK0049,20/11/2026,IMPS Receipt from Orchid Healthcare Supplies,HDFC858027320408,,"3,08,963.49","68,27,451.60",Orchid Healthcare Supplies
+BK0050,20/11/2026,IMPS Receipt from Ganesh Electricals,HDFC863971576088,,"56,830.43","68,84,282.03",Ganesh Electricals
+BK0051,20/11/2026,NEFT Payment to Gupta & Sons,UTIBN202600101076,"61,252.96",,"68,23,029.07",Gupta & Sons
+BK0052,21/11/2026,NEFT Receipt from Deccan Courier Services,UTIBN202600101167,,"2,81,779.39","71,04,808.46",Deccan Courier Services
+BK0053,22/11/2026,NEFT Receipt from Nilgiri Foods,UTIBN202600101247,,"1,04,147.56","72,08,956.02",Nilgiri Foods
+BK0054,23/11/2026,NEFT Receipt from BlueRiver Consultants,UTIBN202600101328,,"3,20,921.79","75,29,877.81",BlueRiver Consultants
+BK0055,23/11/2026,NEFT Receipt from Lotus Packaging Pvt Ltd,UTIBN202600102513,,"1,82,805.45","77,12,683.26",Lotus Packaging Pvt Ltd
+BK0056,24/11/2026,NEFT Receipt from Meridian Software Services,UTIBN202600101390,,"1,76,061.40","78,88,744.66",Meridian Software Services
+BK0057,25/11/2026,IMPS Receipt from BlueRiver Consultants,HDFC620648509872,,"3,75,317.86","82,64,062.52",BlueRiver Consultants
+BK0058,25/11/2026,NEFT Receipt from Deccan Courier Services,UTIBN202600101402,,"18,078.16","82,82,140.68",Deccan Courier Services
+BK0059,26/11/2026,NEFT Payment to Aarav Textiles,UTIBN202600101479,"3,71,148.29",,"79,10,992.39",Aarav Textiles
+BK0060,27/11/2026,GST on bank charges,HDFCN202600103028,106.20,,"79,10,886.19",HDFC Bank
+BK0061,27/11/2026,NEFT receipt - remitter not identified,HDFCN202600103131,,"18,500.00","79,29,386.19",
+BK0062,27/11/2026,NEFT Receipt from Pune Office Supplies,UTIBN202600101523,,"2,78,595.93","82,07,982.12",Pune Office Supplies

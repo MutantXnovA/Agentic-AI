@@ -8,13 +8,20 @@ from flask import request, jsonify, g
 from config import Config
 from database import get_db
 
-import firebase_admin
-from firebase_admin import credentials, auth as firebase_auth
+try:  # optional: only used when a Firebase service account key is configured
+    import firebase_admin
+    from firebase_admin import credentials, auth as firebase_auth
+except ImportError:
+    firebase_admin = None
 
 # Initialize Firebase Admin App (gracefully handle missing serviceAccountKey.json)
 firebase_app = None
 try:
+    if firebase_admin is None:
+        raise ImportError
     firebase_app = firebase_admin.get_app()
+except ImportError:
+    firebase_app = None
 except ValueError:
     key_path = os.path.join(os.path.dirname(__file__), 'serviceAccountKey.json')
     if os.path.exists(key_path):
@@ -42,6 +49,26 @@ def verify_password(password: str, pwd_hash: str, salt: str) -> bool:
     test_hash, _ = hash_password(password, salt)
     return secrets.compare_digest(test_hash, pwd_hash)
 
+def signing_key() -> str:
+    """
+    Key for signing login tokens: SECRET_KEY env var or the local key file (see config.py), or,
+    on serverless hosts, a random key generated once and kept in the app_settings table so that
+    every instance shares it.
+    """
+    if Config.SECRET_KEY:
+        return Config.SECRET_KEY
+    conn = get_db()
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('jwt_signing_key', ?)", (secrets.token_hex(32),))
+        conn.commit()
+        key = conn.execute("SELECT value FROM app_settings WHERE key = 'jwt_signing_key'").fetchone()[0]
+    finally:
+        conn.close()
+    Config.SECRET_KEY = key
+    return key
+
+
 def generate_jwt(user_data: dict) -> str:
     """Generates a signed JWT token valid for Config.JWT_EXPIRATION_HOURS."""
     payload = {
@@ -53,12 +80,12 @@ def generate_jwt(user_data: dict) -> str:
         'exp': datetime.now(timezone.utc) + timedelta(hours=Config.JWT_EXPIRATION_HOURS),
         'iat': datetime.now(timezone.utc)
     }
-    return jwt.encode(payload, Config.SECRET_KEY, algorithm=Config.JWT_ALGORITHM)
+    return jwt.encode(payload, signing_key(), algorithm=Config.JWT_ALGORITHM)
 
 def decode_jwt(token: str) -> dict:
     """Decodes and validates a JWT token."""
     try:
-        return jwt.decode(token, Config.SECRET_KEY, algorithms=[Config.JWT_ALGORITHM])
+        return jwt.decode(token, signing_key(), algorithms=[Config.JWT_ALGORITHM])
     except jwt.ExpiredSignatureError:
         return None
     except jwt.InvalidTokenError:
@@ -76,9 +103,6 @@ def require_auth(f):
         if auth_header and auth_header.startswith('Bearer '):
             token = auth_header.split(' ')[1]
         
-        if not token:
-            token = request.args.get('token')
-            
         if not token:
             return jsonify({'error': 'Authentication required. Missing Bearer token.'}), 401
             

@@ -1,0 +1,19 @@
+# Never upload local data, secrets or backups
+backend/*.db
+backend/*.db-*
+backend/.secret_key
+backend/uploads/
+backend/serviceAccountKey.json
+ADMIN_INITIAL_PASSWORDS.txt
+.env*
+
+# Not needed by the deployed app
+tests/
+test_data/
+.agents/
+docs/
+**/__pycache__/
+*.zip
+backend/migrate_to_firestore.py
+backend/tools/
+frontend/node_modules/

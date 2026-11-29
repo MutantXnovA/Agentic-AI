@@ -13,8 +13,11 @@ def get_transactions():
     Supports global search across ID, reference, UTR, counterparty, description, amount.
     Filter by source, entity, account, currency, match status.
     """
-    page = int(request.args.get('page', 1))
-    limit = int(request.args.get('limit', 25))
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+        limit = min(200, max(1, int(request.args.get('limit', 25))))
+    except ValueError:
+        return jsonify({'error': 'page and limit must be whole numbers.'}), 400
     offset = (page - 1) * limit
     
     search = request.args.get('search', '').strip()
@@ -28,6 +31,8 @@ def get_transactions():
     
     sort_by = request.args.get('sort_by', 'id')
     sort_order = request.args.get('sort_order', 'DESC').upper()
+    if sort_order not in ('ASC', 'DESC'):  # interpolated into SQL below, so allow-list it
+        sort_order = 'DESC'
     
     allowed_sort_fields = ['id', 'txn_date', 'amount', 'external_txn_id', 'ref_number', 'status']
     if sort_by not in allowed_sort_fields:
@@ -47,6 +52,11 @@ def get_transactions():
     if source_id:
         where_clauses.append("t.source_id = ?")
         params.append(source_id)
+
+    matched = request.args.get('matched')
+    if matched in ('0', '1'):
+        where_clauses.append("t.is_matched = ?")
+        params.append(int(matched))
         
     if status:
         where_clauses.append("t.status = ?")
@@ -78,19 +88,26 @@ def get_transactions():
     cursor.execute(f"SELECT COUNT(*) as total FROM transactions t WHERE {where_sql}", params)
     total_records = cursor.fetchone()['total']
 
-    # Fetch paginated dataset with joins
+    # Fetch paginated dataset with joins. A transaction can have several exceptions over time;
+    # show one per row (the open one if any, else the latest) so rows are never duplicated.
     query = f"""
         SELECT t.*, s.name as source_name, s.code as source_code,
-               a.account_name, e.name as entity_name,
-               e.exc_id, e.exc_code, e.exc_status, e.exc_priority
+               a.account_name, en.name as entity_name,
+               ex.exc_id, ex.exc_code, ex.exc_status, ex.exc_priority
         FROM transactions t
         LEFT JOIN transaction_sources s ON t.source_id = s.id
         LEFT JOIN accounts a ON t.account_id = a.id
-        LEFT JOIN entities e ON t.entity_id = e.id
+        LEFT JOIN entities en ON t.entity_id = en.id
         LEFT JOIN (
             SELECT id as exc_id, exception_code as exc_code, transaction_id, status as exc_status, priority as exc_priority
-            FROM exceptions
-        ) e ON t.id = e.transaction_id
+            FROM exceptions x
+            WHERE x.id = (
+                SELECT x2.id FROM exceptions x2
+                WHERE x2.transaction_id = x.transaction_id
+                ORDER BY CASE WHEN x2.status IN ('Closed', 'Resolved') THEN 1 ELSE 0 END, x2.id DESC
+                LIMIT 1
+            )
+        ) ex ON t.id = ex.transaction_id
         WHERE {where_sql}
         ORDER BY t.{sort_by} {sort_order}
         LIMIT ? OFFSET ?

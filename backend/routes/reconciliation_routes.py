@@ -1,3 +1,5 @@
+import uuid
+from datetime import datetime
 from flask import Blueprint, request, jsonify, g
 from auth import require_auth, require_role
 from database import get_db
@@ -17,7 +19,30 @@ def trigger_reconciliation():
     data = request.json or {}
     source_a_id = data.get('source_a_id')
     source_b_id = data.get('source_b_id')
-    
+
+    if source_a_id or source_b_id:
+        if not (source_a_id and source_b_id):
+            return jsonify({'error': 'Choose both Source A and Source B.'}), 400
+        if str(source_a_id) == str(source_b_id):
+            return jsonify({'error': 'Source A and Source B must be different systems.'}), 400
+
+    conn = get_db()
+    pending_sources = [r[0] for r in conn.execute("SELECT DISTINCT source_id FROM transactions WHERE is_matched = 0")]
+    conn.close()
+    if not pending_sources:
+        return jsonify({'error': 'There are no unmatched transactions to reconcile. Import bank and ledger files in Data Ingestion first.'}), 400
+    if not source_a_id and len(pending_sources) < 2:
+        return jsonify({'error': 'Only one data source has unmatched transactions. Import the file from the other side (e.g. the ledger for a bank statement) before reconciling.'}), 400
+    if source_a_id:
+        # Comparing against a source with nothing in it would report every entry as missing
+        conn = get_db()
+        chosen = conn.execute("SELECT id, name FROM transaction_sources WHERE id IN (?, ?) ORDER BY id",
+                              (source_a_id, source_b_id)).fetchall()
+        conn.close()
+        empty = [r['name'] for r in chosen if r['id'] not in pending_sources]
+        if empty:
+            return jsonify({'error': f"{' and '.join(empty)} has no unmatched transactions. Import its file in Data Ingestion (and check the file was imported under the right source) before reconciling."}), 400
+
     try:
         summary = run_reconciliation(user_id=g.current_user['id'], source_a_id=source_a_id, source_b_id=source_b_id)
         return jsonify({
@@ -95,21 +120,45 @@ def manual_match_transactions():
     
     if not source_a_id or not source_b_id:
         return jsonify({'error': 'Both Source A and Source B transaction IDs are required.'}), 400
-        
+    try:
+        source_a_id, source_b_id = int(source_a_id), int(source_b_id)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Transaction IDs must be whole numbers.'}), 400
+    if source_a_id == source_b_id:
+        return jsonify({'error': 'A transaction cannot be matched with itself. Choose two different transactions.'}), 400
+
     conn = get_db()
     cursor = conn.cursor()
-    
+
     cursor.execute("SELECT * FROM transactions WHERE id IN (?, ?)", (source_a_id, source_b_id))
-    txns = cursor.fetchall()
-    if len(txns) < 2:
+    txns = {row['id']: dict(row) for row in cursor.fetchall()}
+    missing = [str(i) for i in (source_a_id, source_b_id) if i not in txns]
+    if missing:
         conn.close()
-        return jsonify({'error': 'One or both transaction records were not found.'}), 404
-        
+        return jsonify({'error': f"Transaction(s) not found: {', '.join(missing)}."}), 404
+
+    txn_a, txn_b = txns[source_a_id], txns[source_b_id]
+    if txn_a['source_id'] == txn_b['source_id']:
+        conn.close()
+        return jsonify({'error': 'Both transactions come from the same data source. Pick one from Source A and one from Source B.'}), 400
+    already = [t['external_txn_id'] for t in (txn_a, txn_b) if t['is_matched']]
+    if already:
+        conn.close()
+        return jsonify({'error': f"Already matched: {', '.join(already)}. Only unmatched transactions can be manually matched."}), 409
+
+    # Record the manual match under its own run so it is not filed under an unrelated engine run
+    run_code = f"MANUAL-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+    cursor.execute("""
+        INSERT INTO reconciliation_runs (run_code, initiated_by, started_at, completed_at, total_processed, matched_count, status)
+        VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 2, 1, 'Completed')
+    """, (run_code, g.current_user['id']))
+    run_id = cursor.lastrowid
+
     # Insert reconciliation result
     cursor.execute("""
         INSERT INTO reconciliation_results (run_id, source_a_id, source_b_id, match_status, match_score, notes)
-        VALUES (1, ?, ?, 'Manual Match', 100.0, ?)
-    """, (source_a_id, source_b_id, reason))
+        VALUES (?, ?, ?, 'Manual Match', 100.0, ?)
+    """, (run_id, source_a_id, source_b_id, reason))
     recon_res_id = cursor.lastrowid
     
     # Update transactions as matched

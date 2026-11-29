@@ -2,7 +2,9 @@ import json
 import uuid
 from datetime import datetime
 from database import get_db
-from rule_engine import evaluate_pair
+from itertools import combinations
+from config import Config
+from rule_engine import evaluate_pair, normalize_reference, parse_date, fuzzy_ratio
 from exception_engine import create_exception_for_discrepancy
 from audit import log_audit_event
 
@@ -59,132 +61,216 @@ def run_reconciliation(user_id: int, source_a_id: int = None, source_b_id: int =
     run_id = cursor.lastrowid
     conn.commit()
 
-    matched_a_ids = set()
-    matched_b_ids = set()
     matched_count = 0
     partial_count = 0
     unmatched_count = 0
     exceptions_created = 0
+    duplicate_count = 0
+    split_count = 0
 
-    results_to_insert = []
+    tol = Config.ROUNDING_TOLERANCE
+    handled = set()  # transaction ids settled in this run (paired, split, or flagged as duplicate)
 
-    # 3. Execute Multi-pass matching rules
+    def ref_key(t):
+        return normalize_reference(t.get('ref_number'))
+
+    def day_diff(a, b):
+        da, db = parse_date(a.get('txn_date')), parse_date(b.get('txn_date'))
+        return abs((da - db).days) if da and db else 0
+
+    def same_direction(a, b):
+        return not a.get('debit_credit') or not b.get('debit_credit') or a['debit_credit'] == b['debit_credit']
+
+    def has_exception(txn_id, exc_type):
+        cursor.execute("SELECT id FROM exceptions WHERE transaction_id = ? AND exception_type = ?", (txn_id, exc_type))
+        return cursor.fetchone() is not None
+
+    def raise_exception(txn, recon_res_id, exc_type, amount, description):
+        nonlocal exceptions_created
+        # One exception per transaction and type, in any status: a Resolved/Closed one is never re-raised
+        if has_exception(txn['id'], exc_type):
+            return
+        create_exception_for_discrepancy(conn=conn, txn_id=txn['id'], recon_res_id=recon_res_id, exc_type=exc_type,
+                                         amount=amount, currency=txn['currency'], description=description)
+        exceptions_created += 1
+
+    def insert_result(a_id, b_id, status, rule_id=None, score=0.0, amount_diff=0.0, date_diff=0, notes=None):
+        cursor.execute("""
+            INSERT INTO reconciliation_results (run_id, source_a_id, source_b_id, match_status, matched_rule_id, match_score, amount_diff, date_diff_days, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (run_id, a_id, b_id, status, rule_id, score, amount_diff, date_diff, notes))
+        return cursor.lastrowid
+
+    def mark(txn_ids, status, matched=1):
+        for tid in txn_ids:
+            cursor.execute("UPDATE transactions SET is_matched = ?, status = ? WHERE id = ?", (matched, status, tid))
+            handled.add(tid)
+
+    def fmt(t):
+        return f"{t['external_txn_id']} ({t['currency']} {t['amount']:,.2f} {t.get('debit_credit') or ''} on {str(t['txn_date'])[:10]})"
+
+    # ---------------------------------------------------------------------------------
+    # 1. Duplicates inside one source: same reference + amount + date + direction.
+    #    Keep the first entry for matching; flag the copies.
+    # ---------------------------------------------------------------------------------
+    dup_originals = {}  # original txn id -> list of duplicate copies
+    for pool in (txns_a, txns_b):
+        groups = {}
+        for t in sorted(pool, key=lambda x: x['id']):
+            key = ref_key(t)
+            if not key:
+                continue
+            groups.setdefault((t['source_id'], key, round(float(t['amount']), 2), str(t['txn_date'])[:10], t.get('debit_credit')), []).append(t)
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            original, copies = members[0], members[1:]
+            dup_originals[original['id']] = copies
+            for copy in copies:
+                res_id = insert_result(copy['id'], None, 'Duplicate', amount_diff=float(copy['amount']),
+                                       notes=f"Same reference, amount and date as {original['external_txn_id']}")
+                mark([copy['id']], 'Duplicate')
+                raise_exception(copy, res_id, 'Duplicate Transaction', float(copy['amount']),
+                                f"Possible duplicate entry: {fmt(copy)} has the same reference, amount and date as {original['external_txn_id']}. Confirm which entry is genuine and reverse the other.")
+                duplicate_count += 1
+
+    def record_pair(a, b, status, rule_id, score, amount_diff, date_diff, notes=None):
+        """Store a 1:1 pairing and raise the exception its status calls for."""
+        nonlocal matched_count, partial_count
+        if status == 'Matched' and (a['id'] in dup_originals or b['id'] in dup_originals):
+            status = 'Possible Duplicate'
+            notes = 'Matched, but the same entry was posted more than once on one side'
+        res_id = insert_result(a['id'], b['id'], status, rule_id, score, amount_diff, date_diff, notes)
+        mark([a['id'], b['id']], status)
+        if status == 'Matched':
+            matched_count += 1
+            return
+        partial_count += 1
+        if status == 'Amount Mismatch':
+            raise_exception(a, res_id, 'Amount Mismatch', amount_diff,
+                            f"Amount Mismatch: {fmt(a)} vs {fmt(b)} (difference {a['currency']} {amount_diff:,.2f}).")
+        elif status == 'Date Mismatch':
+            raise_exception(a, res_id, 'Date Mismatch', float(a['amount']),
+                            f"Date Mismatch: {fmt(a)} vs {fmt(b)} ({date_diff} days apart, beyond the matching tolerance).")
+        elif status == 'Direction Mismatch':
+            raise_exception(a, res_id, 'Debit/Credit Mismatch', float(a['amount']),
+                            f"Debit/Credit Mismatch: {fmt(a)} vs {fmt(b)}. Same reference and amount, opposite direction (possible reversal or wrong posting).")
+        # 'Possible Duplicate' pairs are covered by the Duplicate Transaction exception on the copy
+
+    def classify(a, b, amount_diff):
+        if not same_direction(a, b):
+            return 'Direction Mismatch'
+        if amount_diff > tol:
+            return 'Amount Mismatch'
+        return 'Matched'
+
+    # ---------------------------------------------------------------------------------
+    # 2. Rule passes, in priority order. A date difference inside the rule's tolerance is a
+    #    normal posting/timing difference and still counts as Matched.
+    # ---------------------------------------------------------------------------------
     for rule in rules:
         for t_a in txns_a:
-            if t_a['id'] in matched_a_ids:
+            if t_a['id'] in handled:
                 continue
             for t_b in txns_b:
-                if t_b['id'] in matched_b_ids:
+                if t_b['id'] in handled:
                     continue
-                    
-                is_match, score, diff_details = evaluate_pair(t_a, t_b, rule)
-                if is_match:
-                    matched_a_ids.add(t_a['id'])
-                    matched_b_ids.add(t_b['id'])
-                    
-                    status = 'Matched'
-                    if diff_details['amount_diff'] > 0:
-                        status = 'Amount Mismatch'
-                    elif diff_details['date_diff_days'] > 0:
-                        status = 'Date Mismatch'
-                        
-                    results_to_insert.append({
-                        'run_id': run_id,
-                        'source_a_id': t_a['id'],
-                        'source_b_id': t_b['id'],
-                        'match_status': status,
-                        'matched_rule_id': rule['id'],
-                        'match_score': score,
-                        'amount_diff': diff_details['amount_diff'],
-                        'date_diff_days': diff_details['date_diff_days'],
-                        'txn_a': t_a,
-                        'txn_b': t_b
-                    })
-                    if status == 'Matched':
-                        matched_count += 1
-                    else:
-                        partial_count += 1
+                # Never pair a transaction with itself or with another record from the same system
+                if t_b['id'] == t_a['id'] or t_b['source_id'] == t_a['source_id']:
+                    continue
+                is_match, score, diff = evaluate_pair(t_a, t_b, rule)
+                if not is_match:
+                    continue
+                amount_diff = round(diff['amount_diff'], 2)
+                record_pair(t_a, t_b, classify(t_a, t_b, amount_diff), rule['id'], score, amount_diff, diff['date_diff_days'])
+                break
+
+    # ---------------------------------------------------------------------------------
+    # 3. Reference pass: same reference on both sides but outside every rule's tolerance.
+    #    Pair them so the difference is investigated as one exception, not two "missing" ones.
+    # ---------------------------------------------------------------------------------
+    for t_a in txns_a:
+        if t_a['id'] in handled or not ref_key(t_a):
+            continue
+        candidates = [t_b for t_b in txns_b
+                      if t_b['id'] not in handled and t_b['source_id'] != t_a['source_id']
+                      and ref_key(t_b) == ref_key(t_a) and day_diff(t_a, t_b) <= Config.REFERENCE_PAIR_WINDOW_DAYS]
+        if not candidates:
+            continue
+        t_b = min(candidates, key=lambda c: (abs(float(c['amount']) - float(t_a['amount'])), day_diff(t_a, c)))
+        amount_diff = round(abs(float(t_a['amount']) - float(t_b['amount'])), 2)
+        status = classify(t_a, t_b, amount_diff)
+        if status == 'Matched':
+            status = 'Date Mismatch'  # only the date kept the rules from matching
+        record_pair(t_a, t_b, status, None, 50.0, amount_diff, day_diff(t_a, t_b), 'Paired by reference')
+
+    # ---------------------------------------------------------------------------------
+    # 4. Split settlements: one entry equals the sum of 2..N entries on the other side
+    #    (same direction, same counterparty or reference, close in date).
+    # ---------------------------------------------------------------------------------
+    def related(whole, part):
+        if part['source_id'] == whole['source_id'] or not same_direction(whole, part):
+            return False
+        if day_diff(whole, part) > Config.SPLIT_WINDOW_DAYS:
+            return False
+        if ref_key(whole) and ref_key(whole) == ref_key(part):
+            return True
+        return bool(whole.get('counterparty')) and fuzzy_ratio(whole.get('counterparty'), part.get('counterparty')) >= 85
+
+    for whole_side, part_side in ((txns_b, txns_a), (txns_a, txns_b)):
+        for whole in sorted(whole_side, key=lambda t: -float(t['amount'])):
+            if whole['id'] in handled:
+                continue
+            target = float(whole['amount'])
+            parts_pool = [p for p in part_side if p['id'] not in handled and related(whole, p) and float(p['amount']) < target + tol]
+            parts_pool = sorted(parts_pool, key=lambda p: -float(p['amount']))[:25]
+            found = None
+            for n in range(2, Config.SPLIT_MAX_PARTS + 1):
+                for combo in combinations(parts_pool, n):
+                    if abs(sum(float(p['amount']) for p in combo) - target) <= tol:
+                        found = combo
+                        break
+                if found:
                     break
+            if not found:
+                continue
+            diff_total = round(abs(sum(float(p['amount']) for p in found) - target), 2)
+            note = f"Split: {whole['external_txn_id']} = " + ' + '.join(p['external_txn_id'] for p in found)
+            for p in found:
+                a, b = (p, whole) if p in txns_a else (whole, p)
+                insert_result(a['id'], b['id'], 'Split Match', None, 100.0, diff_total, day_diff(whole, p), note)
+            mark([whole['id']] + [p['id'] for p in found], 'Split Match')
+            matched_count += 1
+            split_count += 1
 
-    # 4. Insert matched / mismatched reconciliation results and update transaction records
-    for res in results_to_insert:
+    # ---------------------------------------------------------------------------------
+    # 5. Whatever is left is missing on the other side.
+    # ---------------------------------------------------------------------------------
+    unmatched_a = [t for t in txns_a if t['id'] not in handled]
+    unmatched_b = [t for t in txns_b if t['id'] not in handled]
+
+    def record_unmatched(t_un, missing_in, present_in):
+        nonlocal unmatched_count
+        unmatched_count += 1
+        status = f'Missing in Source {missing_in}'
+
+        # A previous run already reported this transaction as unmatched and nothing
+        # has changed since, so don't add another identical result row.
         cursor.execute("""
-            INSERT INTO reconciliation_results (run_id, source_a_id, source_b_id, match_status, matched_rule_id, match_score, amount_diff, date_diff_days)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (res['run_id'], res['source_a_id'], res['source_b_id'], res['match_status'], res['matched_rule_id'], res['match_score'], res['amount_diff'], res['date_diff_days']))
-        recon_res_id = cursor.lastrowid
+            SELECT id FROM reconciliation_results
+            WHERE source_a_id = ? AND source_b_id IS NULL AND match_status = ?
+            ORDER BY id DESC LIMIT 1
+        """, (t_un['id'], status))
+        prior = cursor.fetchone()
+        recon_res_id = prior['id'] if prior else insert_result(t_un['id'], None, status, amount_diff=float(t_un['amount']))
+        cursor.execute("UPDATE transactions SET status = 'Unmatched' WHERE id = ?", (t_un['id'],))
+        raise_exception(t_un, recon_res_id, 'Missing Transaction', float(t_un['amount']),
+                        f"Transaction {fmt(t_un)} present in Source {present_in} but missing in Source {missing_in}.")
 
-        # Update transactions status - both transactions are paired
-        cursor.execute("UPDATE transactions SET is_matched = 1, status = ? WHERE id IN (?, ?)", 
-                       (res['match_status'], res['source_a_id'], res['source_b_id']))
-                       
-        # Auto-create exception if amount mismatch or date mismatch (check for existing to prevent duplicate exceptions)
-        if res['match_status'] in ['Amount Mismatch', 'Date Mismatch']:
-            exc_type = 'Amount Mismatch' if res['match_status'] == 'Amount Mismatch' else 'Date Mismatch'
-            cursor.execute("SELECT id FROM exceptions WHERE recon_result_id = ? OR (transaction_id = ? AND exception_type = ? AND status NOT IN ('Closed', 'Resolved'))", 
-                           (recon_res_id, res['source_a_id'], exc_type))
-            existing_exc = cursor.fetchone()
-            if not existing_exc:
-                create_exception_for_discrepancy(
-                    conn=conn,
-                    txn_id=res['source_a_id'],
-                    recon_res_id=recon_res_id,
-                    exc_type=exc_type,
-                    amount=res['amount_diff'],
-                    currency=res['txn_a']['currency'],
-                    description=f"{exc_type}: Source A amount {res['txn_a']['amount']} {res['txn_a']['currency']} vs Source B amount {res['txn_b']['amount']} {res['txn_b']['currency']} (Diff: {res['amount_diff']})"
-                )
-                exceptions_created += 1
-
-    # 5. Handle remaining unmatched transactions in Source A and Source B
-    unmatched_a = [t for t in txns_a if t['id'] not in matched_a_ids]
-    unmatched_b = [t for t in txns_b if t['id'] not in matched_b_ids]
-    
     for t_un in unmatched_a:
-        cursor.execute("""
-            INSERT INTO reconciliation_results (run_id, source_a_id, source_b_id, match_status, match_score, amount_diff)
-            VALUES (?, ?, NULL, 'Missing in Source B', 0.0, ?)
-        """, (run_id, t_un['id'], t_un['amount']))
-        recon_res_id = cursor.lastrowid
-        cursor.execute("UPDATE transactions SET status = 'Unmatched' WHERE id = ?", (t_un['id'],))
-        
-        # Check if exception already exists for this unmatched transaction
-        cursor.execute("SELECT id FROM exceptions WHERE transaction_id = ? AND exception_type = 'Missing Transaction' AND status NOT IN ('Closed', 'Resolved')", (t_un['id'],))
-        if not cursor.fetchone():
-            create_exception_for_discrepancy(
-                conn=conn,
-                txn_id=t_un['id'],
-                recon_res_id=recon_res_id,
-                exc_type='Missing Transaction',
-                amount=t_un['amount'],
-                currency=t_un['currency'],
-                description=f"Transaction {t_un['external_txn_id']} present in Source A but missing in Source B."
-            )
-            exceptions_created += 1
-        unmatched_count += 1
-
+        record_unmatched(t_un, missing_in='B', present_in='A')
     for t_un in unmatched_b:
-        cursor.execute("""
-            INSERT INTO reconciliation_results (run_id, source_a_id, source_b_id, match_status, match_score, amount_diff)
-            VALUES (?, ?, NULL, 'Missing in Source A', 0.0, ?)
-        """, (run_id, t_un['id'], t_un['amount']))
-        recon_res_id = cursor.lastrowid
-        cursor.execute("UPDATE transactions SET status = 'Unmatched' WHERE id = ?", (t_un['id'],))
-        
-        # Check if exception already exists for this unmatched transaction
-        cursor.execute("SELECT id FROM exceptions WHERE transaction_id = ? AND exception_type = 'Missing Transaction' AND status NOT IN ('Closed', 'Resolved')", (t_un['id'],))
-        if not cursor.fetchone():
-            create_exception_for_discrepancy(
-                conn=conn,
-                txn_id=t_un['id'],
-                recon_res_id=recon_res_id,
-                exc_type='Missing Transaction',
-                amount=t_un['amount'],
-                currency=t_un['currency'],
-                description=f"Transaction {t_un['external_txn_id']} present in Source B but missing in Source A."
-            )
-            exceptions_created += 1
-        unmatched_count += 1
+        record_unmatched(t_un, missing_in='A', present_in='B')
 
     # Update Reconciliation Run Record
     cursor.execute("""
@@ -209,7 +295,9 @@ def run_reconciliation(user_id: int, source_a_id: int = None, source_b_id: int =
             'run_code': run_code,
             'matched': matched_count,
             'unmatched': unmatched_count,
-            'exceptions_created': exceptions_created
+            'exceptions_created': exceptions_created,
+            'duplicates': duplicate_count,
+            'splits': split_count
         }
     )
 
@@ -219,5 +307,7 @@ def run_reconciliation(user_id: int, source_a_id: int = None, source_b_id: int =
         'matched_count': matched_count,
         'partial_count': partial_count,
         'unmatched_count': unmatched_count,
+        'duplicate_count': duplicate_count,
+        'split_count': split_count,
         'exceptions_created': exceptions_created
     }

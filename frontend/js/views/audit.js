@@ -58,7 +58,7 @@ async function loadAuditLogsData() {
         <td>#${l.id}</td>
         <td>${l.created_at}</td>
         <td><strong style="color: var(--primary);">${l.username || 'System'}</strong></td>
-        <td><span class="badge" style="background: var(--bg-input); color: var(--text-main); font-weight: 700;">${l.action}</span></td>
+        <td><span class="badge badge-neutral badge-code">${l.action}</span></td>
         <td>${l.entity}</td>
         <td><code>${l.record_id || '-'}</code></td>
         <td>${l.ip_address || '127.0.0.1'}</td>

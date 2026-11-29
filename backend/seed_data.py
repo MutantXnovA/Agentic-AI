@@ -1,21 +1,34 @@
+import os
 import random
 from datetime import datetime, timedelta
 from database import get_db, init_db
 from auth import hash_password
 
+
+def demo_data_enabled() -> bool:
+    """Generated sample transactions are opt-in: set RECONX_DEMO_DATA=1 (the test suite does)."""
+    return os.environ.get('RECONX_DEMO_DATA', '').strip().lower() in ('1', 'true', 'yes')
+
+
 def seed_database():
+    """
+    Base setup only: login users, data sources, SLA targets and matching rules.
+    No transactions, exceptions or reconciliation results are invented; real data
+    arrives through Data Ingestion. Sample data is added only when demo_data_enabled().
+    """
     init_db()
     conn = get_db()
     cursor = conn.cursor()
-    
+
     # Check if already seeded
     cursor.execute("SELECT COUNT(*) as count FROM users")
     if cursor.fetchone()['count'] > 0:
-        print("Database already contains seed data. Skipping seed.")
         conn.close()
+        if demo_data_enabled():
+            seed_demo_data()
         return
 
-    print("Seeding database with enterprise financial reconciliation dataset...")
+    print("Initializing ReconX: users, data sources, SLA targets and matching rules...")
 
     # 1. Seed Users (All 7 Roles)
     users = [
@@ -37,24 +50,6 @@ def seed_database():
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (uname, email, phash, salt, fname, role, dept))
         user_ids[uname] = cursor.lastrowid
-
-    # 2. Seed Entities & Accounts
-    cursor.execute("INSERT INTO entities (code, name, country, currency) VALUES ('ENT-US', 'Acme Global Corp US', 'USA', 'USD')")
-    ent_us_id = cursor.lastrowid
-    cursor.execute("INSERT INTO entities (code, name, country, currency) VALUES ('ENT-IN', 'Acme FinTech India Pvt Ltd', 'India', 'INR')")
-    ent_in_id = cursor.lastrowid
-
-    accounts = [
-        (ent_us_id, 'ACC-CHASE-9941', 'Chase Merchant Primary USD', 'JPMorgan Chase', 'USD'),
-        (ent_us_id, 'ACC-STRIPE-8812', 'Stripe Gateway Operating USD', 'Stripe Payments', 'USD'),
-        (ent_in_id, 'ACC-HDFC-4410', 'HDFC Merchant Escrow INR', 'HDFC Bank Ltd', 'INR'),
-        (ent_in_id, 'ACC-RAZOR-2201', 'Razorpay Collections INR', 'Razorpay Software', 'INR')
-    ]
-    acc_ids = []
-    for ent_id, acc_num, acc_name, bank, curr in accounts:
-        cursor.execute("INSERT INTO accounts (entity_id, account_number, account_name, bank_name, currency) VALUES (?, ?, ?, ?, ?)",
-                       (ent_id, acc_num, acc_name, bank, curr))
-        acc_ids.append(cursor.lastrowid)
 
     # 3. Seed Transaction Sources
     sources = [
@@ -86,6 +81,52 @@ def seed_database():
             INSERT INTO reconciliation_rules (rule_name, priority, match_fields, date_tolerance_days, amount_tolerance, currency_tolerance, fuzzy_threshold, created_by)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, (rname, prio, mfields, dtol, atol, ctol, fthresh, user_ids['admin']))
+
+    # 10. Seed Initial Audit Logs
+    cursor.execute("""
+        INSERT INTO audit_logs (user_id, username, action, entity, record_id, previous_value_json, new_value_json, ip_address, reason)
+        VALUES (?, 'admin', 'SYSTEM_INITIALIZATION', 'system', '1', NULL, '{"status": "Initialized"}', '127.0.0.1', 'Initial database seed')
+    """, (user_ids['admin'],))
+
+    conn.commit()
+    conn.close()
+    print("Base setup complete. Import bank and ledger files through Data Ingestion to start reconciling.")
+
+    if demo_data_enabled():
+        seed_demo_data()
+
+
+def seed_demo_data():
+    """Fictional sample dataset (entities, accounts, 108 transactions, one reconciliation run)."""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT COUNT(*) as count FROM transactions")
+    if cursor.fetchone()['count'] > 0:
+        conn.close()
+        return
+
+    print("RECONX_DEMO_DATA is set: loading the fictional sample dataset...")
+    user_ids = {row['username']: row['id'] for row in cursor.execute("SELECT id, username FROM users")}
+    src_ids = {row['code']: row['id'] for row in cursor.execute("SELECT id, code FROM transaction_sources")}
+
+    # 2. Seed Entities & Accounts
+    cursor.execute("INSERT INTO entities (code, name, country, currency) VALUES ('ENT-US', 'Acme Global Corp US', 'USA', 'USD')")
+    ent_us_id = cursor.lastrowid
+    cursor.execute("INSERT INTO entities (code, name, country, currency) VALUES ('ENT-IN', 'Acme FinTech India Pvt Ltd', 'India', 'INR')")
+    ent_in_id = cursor.lastrowid
+
+    accounts = [
+        (ent_us_id, 'ACC-CHASE-9941', 'Chase Merchant Primary USD', 'JPMorgan Chase', 'USD'),
+        (ent_us_id, 'ACC-STRIPE-8812', 'Stripe Gateway Operating USD', 'Stripe Payments', 'USD'),
+        (ent_in_id, 'ACC-HDFC-4410', 'HDFC Merchant Escrow INR', 'HDFC Bank Ltd', 'INR'),
+        (ent_in_id, 'ACC-RAZOR-2201', 'Razorpay Collections INR', 'Razorpay Software', 'INR')
+    ]
+    acc_ids = []
+    for ent_id, acc_num, acc_name, bank, curr in accounts:
+        cursor.execute("INSERT INTO accounts (entity_id, account_number, account_name, bank_name, currency) VALUES (?, ?, ?, ?, ?)",
+                       (ent_id, acc_num, acc_name, bank, curr))
+        acc_ids.append(cursor.lastrowid)
 
     # 6. Seed Import Batch
     cursor.execute("""
@@ -199,15 +240,10 @@ def seed_database():
                 VALUES (?, ?, 'Fee deduction of $150 posted to Bank Charges Ledger.', 'Pending Approval', 'Requires manager sign-off for fee write-off.')
             """, (exc['id'], assigned_owner))
 
-    # 10. Seed Initial Audit Logs
-    cursor.execute("""
-        INSERT INTO audit_logs (user_id, username, action, entity, record_id, previous_value_json, new_value_json, ip_address, reason)
-        VALUES (?, 'admin', 'SYSTEM_INITIALIZATION', 'system', '1', NULL, '{"status": "Initialized"}', '127.0.0.1', 'Initial database seed')
-    """, (user_ids['admin'],))
-
     conn.commit()
     conn.close()
-    print("Database seeding completed successfully!")
+    print("Sample dataset loaded.")
+
 
 if __name__ == '__main__':
     seed_database()

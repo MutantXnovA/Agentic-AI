@@ -5,8 +5,47 @@ from exception_engine import update_sla_statuses, get_ageing_bucket
 from ai_assistant import analyze_exception_root_cause
 from audit import log_audit_event
 from config import Config
+from datetime import datetime
 
 exception_bp = Blueprint('exceptions', __name__, url_prefix='/api/exceptions')
+
+EXCEPTION_STATUSES = ['New', 'Open', 'Investigating', 'Pending Info', 'Pending Approval', 'Resolved', 'Closed']
+
+
+def sync_duplicate_pair(cursor, exc: dict, settled: bool) -> int:
+    """
+    A 'Duplicate Transaction' exception sits on the copy of an entry posted twice. The original
+    entry was matched to its counterpart but held as 'Possible Duplicate' until someone confirms
+    the copy. Settling the exception (Resolved/Closed) turns that pair into a normal Matched pair;
+    reopening it puts the pair back on hold. Returns the number of pairs changed.
+    """
+    if exc.get('exception_type') != 'Duplicate Transaction' or not exc.get('transaction_id'):
+        return 0
+    copy = cursor.execute("SELECT * FROM transactions WHERE id = ?", (exc['transaction_id'],)).fetchone()
+    if not copy:
+        return 0
+    from_status, to_status = ('Possible Duplicate', 'Matched') if settled else ('Matched', 'Possible Duplicate')
+    # The original: same system, reference, amount and date as the copy
+    originals = cursor.execute("""
+        SELECT id FROM transactions
+        WHERE id != ? AND source_id = ? AND COALESCE(ref_number, '') = COALESCE(?, '')
+          AND ABS(amount - ?) < 0.005 AND substr(txn_date, 1, 10) = substr(?, 1, 10) AND status = ?
+    """, (copy['id'], copy['source_id'], copy['ref_number'], copy['amount'], copy['txn_date'], from_status)).fetchall()
+    changed = 0
+    for orig in originals:
+        pair = cursor.execute("""
+            SELECT id, source_a_id, source_b_id FROM reconciliation_results
+            WHERE (source_a_id = ? OR source_b_id = ?) AND source_b_id IS NOT NULL AND match_status = ?
+            ORDER BY id DESC LIMIT 1
+        """, (orig['id'], orig['id'], from_status)).fetchone()
+        if not pair:
+            continue
+        note = (f"Duplicate copy settled via {exc['exception_code']}" if settled
+                else 'Matched, but the same entry was posted more than once on one side')
+        cursor.execute("UPDATE reconciliation_results SET match_status = ?, notes = ? WHERE id = ?", (to_status, note, pair['id']))
+        cursor.execute("UPDATE transactions SET status = ? WHERE id IN (?, ?)", (to_status, pair['source_a_id'], pair['source_b_id']))
+        changed += 1
+    return changed
 
 @exception_bp.route('', methods=['GET'])
 @require_auth
@@ -173,8 +212,17 @@ def reassign_exception(exc_id):
         conn.close()
         return jsonify({'error': 'Exception not found'}), 404
         
+    cursor.execute("SELECT id, full_name FROM users WHERE id = ? AND is_active = 1", (new_owner_id,))
+    new_owner = cursor.fetchone()
+    if not new_owner:
+        conn.close()
+        return jsonify({'error': 'Selected owner does not exist or is inactive.'}), 400
+
     prev_owner_id = existing['owner_id']
-    cursor.execute("UPDATE exceptions SET owner_id = ? WHERE id = ?", (new_owner_id, exc_id))
+    if prev_owner_id == new_owner['id']:
+        conn.close()
+        return jsonify({'message': f"Already assigned to {new_owner['full_name']}"})
+    cursor.execute("UPDATE exceptions SET owner_id = ? WHERE id = ?", (new_owner['id'], exc_id))
     
     cursor.execute("""
         INSERT INTO exception_assignments (exception_id, previous_owner_id, new_owner_id, assigned_by, reason)
@@ -192,7 +240,7 @@ def reassign_exception(exc_id):
 def update_exception_status(exc_id):
     """
     Updates Exception state workflow.
-    High value (>= $5,000) or Critical priority requires Manager Approval before transitioning to Resolved.
+    High value (>= Config.APPROVAL_THRESHOLD, ₹5,00,000) or Critical priority requires Manager Approval before transitioning to Resolved.
     """
     data = request.json or {}
     new_status = data.get('status')
@@ -201,6 +249,8 @@ def update_exception_status(exc_id):
     
     if not new_status:
         return jsonify({'error': 'Status is required.'}), 400
+    if new_status not in EXCEPTION_STATUSES:
+        return jsonify({'error': f"Unknown status '{new_status}'. Allowed: {', '.join(EXCEPTION_STATUSES)}."}), 400
         
     conn = get_db()
     cursor = conn.cursor()
@@ -212,9 +262,12 @@ def update_exception_status(exc_id):
         return jsonify({'error': 'Exception not found'}), 404
         
     exc_dict = dict(exc)
+    if exc_dict['status'] == 'Closed' and new_status != 'Open':
+        conn.close()
+        return jsonify({'error': 'This exception is closed. Reopen it before making changes.'}), 409
     
     # Check Manager Approval Requirement
-    requires_approval = (exc_dict['priority'] == 'Critical' or exc_dict['amount'] >= 5000.0)
+    requires_approval = (exc_dict['priority'] == 'Critical' or exc_dict['amount'] >= Config.APPROVAL_THRESHOLD)
     
     if new_status in ['Resolved', 'Closed'] and requires_approval and g.current_user['role'] not in [Config.ROLE_SUPER_ADMIN, Config.ROLE_FINANCE_ADMIN, Config.ROLE_FINANCE_MANAGER]:
         # Switch to Pending Approval instead of direct resolution
@@ -238,17 +291,26 @@ def update_exception_status(exc_id):
     closed_by = exc_dict['closed_by']
     closed_at = exc_dict['closed_at']
     
-    if new_status == 'Closed':
+    if new_status in ('Resolved', 'Closed'):
         closed_by = g.current_user['id']
-        closed_at = 'CURRENT_TIMESTAMP'
-        approval_st = 'Approved'
+        closed_at = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        if new_status == 'Closed':
+            approval_st = 'Approved'
+    elif new_status == 'Open':  # reopening clears the closure stamp
+        closed_by = None
+        closed_at = None
 
     cursor.execute("""
         UPDATE exceptions 
-        SET status = ?, root_cause = ?, resolution_summary = ?, approval_status = ?
+        SET status = ?, root_cause = ?, resolution_summary = ?, approval_status = ?, closed_by = ?, closed_at = ?
         WHERE id = ?
-    """, (new_status, root_cause or exc_dict['root_cause'], resolution_summary or exc_dict['resolution_summary'], approval_st, exc_id))
-    
+    """, (new_status, root_cause or exc_dict['root_cause'], resolution_summary or exc_dict['resolution_summary'], approval_st, closed_by, closed_at, exc_id))
+
+    was_settled = exc_dict['status'] in ('Resolved', 'Closed')
+    now_settled = new_status in ('Resolved', 'Closed')
+    if was_settled != now_settled:
+        sync_duplicate_pair(cursor, exc_dict, settled=now_settled)
+
     conn.commit()
     conn.close()
     
@@ -313,7 +375,10 @@ def approve_exception_resolution(exc_id):
             SET status = 'Approved', approved_by = ?, acted_at = CURRENT_TIMESTAMP, comments = COALESCE(?, comments)
             WHERE exception_id = ? AND status = 'Pending Approval'
         """, (g.current_user['id'], comments, exc_id))
-        
+
+        if exc_dict['status'] not in ('Resolved', 'Closed'):
+            sync_duplicate_pair(cursor, exc_dict, settled=True)
+
         message = 'Exception resolution approved successfully.'
         log_action = 'APPROVE_EXCEPTION_RESOLUTION'
     elif action == 'reject':

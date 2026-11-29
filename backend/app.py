@@ -25,6 +25,9 @@ def create_app():
     app = Flask(__name__, static_folder=frontend_dir, static_url_path='')
     
     app.config.from_object(Config)
+    # Browsers must re-check the page scripts and styles on each load, so an update is never
+    # hidden behind a stale cached copy
+    app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
     CORS(app)
     
     # Initialize DB & Seed Data
@@ -78,5 +81,6 @@ def create_app():
 app = create_app()
 
 if __name__ == '__main__':
-    print("Starting ReconX Financial Reconciliation Server on http://127.0.0.1:5000 ...")
-    app.run(host='127.0.0.1', port=5000, debug=True, use_reloader=False)
+    port = int(os.environ.get('PORT', 5000))
+    print(f"Starting ReconX Financial Reconciliation Server on http://127.0.0.1:{port} ...")
+    app.run(host='127.0.0.1', port=port, debug=True, use_reloader=False)

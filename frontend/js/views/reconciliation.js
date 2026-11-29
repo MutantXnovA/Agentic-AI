@@ -9,33 +9,30 @@ async function renderReconciliationView() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Reconciliation Execution Engine</h1>
-        <p class="page-subtitle">Multi-pass rule execution engine comparing bank feeds against ledger postings</p>
-      </div>
-      <div>
-        <button class="btn btn-primary" onclick="triggerReconciliationRun()"><i class="fa-solid fa-play"></i> Run Reconciliation Engine</button>
+        <p class="page-subtitle">Multi-pass rule execution engine comparing one system's records against another's</p>
       </div>
     </div>
 
+    <!-- Run controls: which two systems to compare -->
+    <div class="filter-bar">
+      <div class="filter-group">
+        <label class="filter-label" for="recon-source-a" style="margin: 0;">Source A</label>
+        <select class="select-control" id="recon-source-a" style="min-width: 230px;"><option>Loading...</option></select>
+      </div>
+      <i class="fa-solid fa-arrow-right-arrow-left" style="color: var(--text-dim);"></i>
+      <div class="filter-group">
+        <label class="filter-label" for="recon-source-b" style="margin: 0;">Source B</label>
+        <select class="select-control" id="recon-source-b" style="min-width: 230px;"><option>Loading...</option></select>
+      </div>
+      <span id="recon-pending-info" style="font-size: 12.5px; color: var(--text-muted);"></span>
+      <button class="btn btn-primary" id="btn-run-recon" style="margin-left: auto;" onclick="triggerReconciliationRun()"><i class="fa-solid fa-play"></i> Run Reconciliation</button>
+    </div>
+
     <!-- Active Rules Pipeline Card -->
-    <div class="table-card" style="padding: 20px; margin-bottom: 20px;">
+    <div class="table-card" style="padding: 20px; margin-bottom: 20px; flex-shrink: 0;">
       <h3 style="margin-bottom: 12px; font-size: 15px;"><i class="fa-solid fa-sliders" style="color: var(--primary);"></i> Active Rule Execution Pipeline</h3>
-      <div style="display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px;">
-        <div style="background: var(--bg-input); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px; min-width: 220px;">
-          <strong style="color: var(--primary);">Pass 1: Rule 1 (Exact)</strong>
-          <p style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Txn ID + Amount + Currency</p>
-        </div>
-        <div style="background: var(--bg-input); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px; min-width: 220px;">
-          <strong style="color: var(--primary);">Pass 2: Rule 2 (Ref & Date ±1d)</strong>
-          <p style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Normalized Ref + Date ±1 Day</p>
-        </div>
-        <div style="background: var(--bg-input); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px; min-width: 220px;">
-          <strong style="color: var(--primary);">Pass 3: Rule 3 (Fuzzy Match)</strong>
-          <p style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Amount ±$0.50 + Counterparty >= 85%</p>
-        </div>
-        <div style="background: var(--bg-input); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px; min-width: 220px;">
-          <strong style="color: var(--warning);">Pass 4: Auto Exception</strong>
-          <p style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Unmatched Pool -> Exceptions</p>
-        </div>
+      <div id="recon-rules-pipeline" style="display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px;">
+        <div style="color: var(--text-dim); padding: 12px;"><i class="fa-solid fa-spinner fa-spin"></i> Loading active rules...</div>
       </div>
     </div>
 
@@ -69,7 +66,76 @@ async function renderReconciliationView() {
     </div>
   `;
 
+  loadReconSources();
+  loadReconRulesPipeline();
   loadReconciliationResults();
+}
+
+let reconSources = [];
+
+async function loadReconSources() {
+  const [targets, pending] = await Promise.all([
+    apiRequest('/api/ingestion/sources'),
+    apiRequest('/api/transactions?matched=0&limit=1')
+  ]);
+  if (!targets) return;
+  reconSources = targets.sources;
+  const withData = reconSources.filter(s => s.transaction_count > 0);
+  const pick = (idx) => (withData[idx] || reconSources[idx] || {}).id;
+  const options = sel => reconSources.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${escapeHtml(s.name)} (${s.transaction_count} txns)</option>`).join('');
+  const a = document.getElementById('recon-source-a');
+  const b = document.getElementById('recon-source-b');
+  if (!a || !b) return;
+  a.innerHTML = options(pick(0));
+  b.innerHTML = options(pick(1));
+
+  const info = document.getElementById('recon-pending-info');
+  const pendingCount = pending ? pending.pagination.total : 0;
+  info.textContent = pendingCount ? `${pendingCount} unmatched transactions waiting` : 'No unmatched transactions. Import files in Data Ingestion.';
+}
+
+const RECON_RULE_FIELD_LABELS = {
+  external_txn_id: 'Txn ID',
+  ref_number: 'Reference',
+  amount: 'Amount',
+  currency: 'Currency',
+  txn_date: 'Date',
+  counterparty: 'Counterparty'
+};
+
+function describeReconRule(rule) {
+  const fields = Array.isArray(rule.match_fields) ? rule.match_fields : [];
+  const parts = fields.map(f => {
+    const label = RECON_RULE_FIELD_LABELS[f] || f;
+    if (f === 'amount' && rule.amount_tolerance > 0) return `${label} ±${rule.amount_tolerance}`;
+    if (f === 'txn_date' && rule.date_tolerance_days > 0) return `${label} ±${rule.date_tolerance_days}d`;
+    if ((f === 'counterparty' || f === 'ref_number') && rule.fuzzy_threshold < 100) return `${label} ≥${rule.fuzzy_threshold}%`;
+    return label;
+  });
+  return parts.join(' + ') || 'No match fields';
+}
+
+function reconPipelineCard(title, body, color) {
+  return `
+    <div style="background: var(--bg-subtle); border: 1px solid var(--border-color); border-top: 2px solid ${color}; padding: 12px 14px; border-radius: 8px; min-width: 220px; flex: 1;">
+      <div style="font-size: 13px; font-weight: 600; color: var(--text-main);">${title}</div>
+      <p style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">${body}</p>
+    </div>`;
+}
+
+async function loadReconRulesPipeline() {
+  const res = await apiRequest('/api/rules');
+  const el = document.getElementById('recon-rules-pipeline');
+  if (!el) return;
+  if (!res) {
+    el.innerHTML = `<div style="color: var(--text-dim); padding: 12px;">Could not load rules.</div>`;
+    return;
+  }
+
+  const active = res.rules.filter(r => r.is_active);
+  const cards = active.map((r, i) => reconPipelineCard(`Pass ${i + 1}: ${r.rule_name}`, describeReconRule(r), 'var(--primary)'));
+  cards.push(reconPipelineCard(`Pass ${active.length + 1}: Auto Exception`, 'Unmatched Pool -> Exceptions', 'var(--warning)'));
+  el.innerHTML = cards.join('');
 }
 
 async function loadReconciliationResults() {
@@ -77,56 +143,88 @@ async function loadReconciliationResults() {
   if (!res) return;
 
   const tbody = document.getElementById('recon-results-body');
+  if (!tbody) return;
   if (res.results.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--text-dim); padding: 24px;">No reconciliation pairings generated yet. Click "Run Reconciliation Engine".</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--text-dim); padding: 24px;">No reconciliation results yet. Import a file from each side in <a href="#" onclick="navigateTo('ingestion'); return false;">Data Ingestion</a>, then click Run Reconciliation.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = res.results.map(r => {
-    let badge = 'badge-matched';
-    if (r.match_status.includes('Missing')) badge = 'badge-unmatched';
-    else if (r.match_status.includes('Mismatch')) badge = 'badge-mismatch';
+    const badge = statusBadgeClass(r.match_status);
 
     return `
       <tr>
         <td>#${r.id}</td>
-        <td><strong style="color: var(--primary); font-family: var(--font-mono);">${r.source_a_ext_id || 'N/A'}</strong></td>
-        <td><strong style="color: var(--info); font-family: var(--font-mono);">${r.source_b_ext_id || 'N/A'}</strong></td>
-        <td>${r.rule_name || 'System / Manual'}</td>
-        <td><strong style="color: var(--success);">${r.match_score}%</strong></td>
-        <td>$${r.amount_diff.toFixed(2)}</td>
+        <td><span style="color: var(--primary); font-family: var(--font-mono);">${r.source_a_ext_id || '—'}</span></td>
+        <td>${r.source_b_ext_id ? `<span style="color: var(--primary); font-family: var(--font-mono);">${r.source_b_ext_id}</span>` : '<span style="color: var(--text-dim);">—</span>'}</td>
+        <td style="white-space: normal; max-width: 320px;">${r.rule_name ? escapeHtml(r.rule_name) : `<span style="color: var(--text-dim);">${escapeHtml(r.notes || (r.match_status.startsWith('Missing') ? 'No counterpart found' : 'Manual'))}</span>`}</td>
+        <td><span style="font-weight: 600; color: ${r.match_score >= 95 ? 'var(--success)' : r.match_score > 0 ? 'var(--warning)' : 'var(--text-dim)'};">${r.match_score}%</span></td>
+        <td>${formatMoney(r.amount_diff, r.source_a_curr)}</td>
         <td>${r.date_diff_days}d</td>
         <td><span class="badge ${badge}">${r.match_status}</span></td>
-        <td>${r.exc_code ? `<span class="badge badge-critical">${r.exc_code}</span>` : '-'}</td>
+        <td>${r.exception_code ? `<span class="badge badge-critical badge-code">${r.exception_code}</span>` : '-'}</td>
       </tr>
     `;
   }).join('');
 }
 
 async function triggerReconciliationRun() {
-  showToast('Executing multi-pass matching engine...', 'info');
-  const res = await apiRequest('/api/reconciliation/run', 'POST', {});
+  const a = parseInt(document.getElementById('recon-source-a').value);
+  const b = parseInt(document.getElementById('recon-source-b').value);
+  if (!a || !b || a === b) {
+    showToast('Choose two different systems to compare.', 'error');
+    return;
+  }
+  const btn = document.getElementById('btn-run-recon');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Running...';
+
+  const res = await apiRequest('/api/reconciliation/run', 'POST', { source_a_id: a, source_b_id: b });
+  btn.disabled = false;
+  btn.innerHTML = '<i class="fa-solid fa-play"></i> Run Reconciliation';
   if (!res) return;
 
   const s = res.summary;
-  showToast(`Reconciliation Completed: Matched=${s.matched_count}, Partial/Mismatched=${s.partial_count}, Exceptions=${s.exceptions_created}`, 'success');
+  showToast(`Run ${s.run_code}: ${s.matched_count} matched, ${s.partial_count} with differences, ${s.unmatched_count} unmatched, ${s.exceptions_created} new exceptions`, 'success');
   renderReconciliationView();
+  refreshOpenExceptionBadge();
 }
 
-function openManualMatchModal() {
+function txnOptionLabel(t) {
+  return `${t.external_txn_id} · ${t.txn_date.substring(0, 10)} · ${formatMoney(t.amount, t.currency)}${t.counterparty ? ' · ' + t.counterparty : ''}`;
+}
+
+// Pair two unmatched transactions by hand. preselectA/B are transaction ids (optional).
+async function openManualMatchModal(preselectA = null, preselectB = null) {
+  openModal('Manual Transaction Match', '<div style="text-align: center; padding: 20px;"><i class="fa-solid fa-spinner fa-spin"></i> Loading unmatched transactions...</div>');
+  const res = await apiRequest('/api/transactions?matched=0&limit=200&sort_by=txn_date&sort_order=DESC');
+  if (!res) return;
+
+  const txns = res.transactions;
+  if (txns.length < 2) {
+    openModal('Manual Transaction Match', '<p style="color: var(--text-muted);">There need to be at least two unmatched transactions from different systems to match by hand.</p>');
+    return;
+  }
+  const bySource = {};
+  txns.forEach(t => { (bySource[t.source_name || 'Unknown source'] ||= []).push(t); });
+  const grouped = sel => Object.entries(bySource).map(([src, list]) => `
+    <optgroup label="${escapeHtml(src)}">
+      ${list.map(t => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${escapeHtml(txnOptionLabel(t))}</option>`).join('')}
+    </optgroup>`).join('');
+
   const html = `
-    <p style="color: var(--text-muted); margin-bottom: 16px;">Manually pair two unmatched transactions from Source A and Source B.</p>
+    <p style="color: var(--text-muted); margin-bottom: 16px;">Pair two unmatched transactions from different systems that the rules could not match. Any open exceptions on them are resolved with your reason.</p>
     <div style="display: flex; flex-direction: column; gap: 12px;">
       <div>
-        <label class="filter-label">Source A Transaction ID:</label>
-        <input type="number" class="input-control" id="manual-a-id" placeholder="Enter DB ID of Source A txn" style="width: 100%;">
+        <label class="filter-label" for="manual-a-id">Transaction from Source A</label>
+        <select class="select-control" id="manual-a-id" style="width: 100%;"><option value="">Choose a transaction...</option>${grouped(preselectA)}</select>
       </div>
       <div>
-        <label class="filter-label">Source B Transaction ID:</label>
-        <input type="number" class="input-control" id="manual-b-id" placeholder="Enter DB ID of Source B txn" style="width: 100%;">
+        <label class="filter-label" for="manual-b-id">Transaction from Source B</label>
+        <select class="select-control" id="manual-b-id" style="width: 100%;"><option value="">Choose a transaction...</option>${grouped(preselectB)}</select>
       </div>
       <div>
-        <label class="filter-label">Reason / Justification:</label>
+        <label class="filter-label" for="manual-reason">Reason / justification *</label>
         <input type="text" class="input-control" id="manual-reason" placeholder="e.g. Verified with bank deposit slip" style="width: 100%;">
       </div>
     </div>
@@ -137,16 +235,21 @@ function openManualMatchModal() {
     <button class="btn btn-primary" onclick="submitManualMatch()"><i class="fa-solid fa-check"></i> Confirm Manual Match</button>
   `;
 
-  openModal('Manual Transaction Match Solver', html, footer);
+  openModal('Manual Transaction Match', html, footer);
 }
 
 async function submitManualMatch() {
   const aId = document.getElementById('manual-a-id').value;
   const bId = document.getElementById('manual-b-id').value;
-  const reason = document.getElementById('manual-reason').value;
+  const reason = document.getElementById('manual-reason').value.trim();
 
   if (!aId || !bId) {
-    showToast('Please enter both transaction IDs', 'error');
+    showToast('Choose a transaction for both sides.', 'error');
+    return;
+  }
+  if (!reason) {
+    showToast('Enter the reason for this manual match.', 'error');
+    document.getElementById('manual-reason').focus();
     return;
   }
 
@@ -157,8 +260,10 @@ async function submitManualMatch() {
   });
 
   if (res) {
-    showToast('Transactions manually matched successfully', 'success');
+    showToast('Transactions manually matched', 'success');
     closeModal();
-    renderReconciliationView();
+    if (state.currentView === 'transactions') loadTransactionsData();
+    else renderReconciliationView();
+    refreshOpenExceptionBadge();
   }
 }

@@ -3,7 +3,8 @@ import os
 import unittest
 from datetime import datetime, timedelta
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'backend')))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _testenv  # noqa: F401  (isolated test DB + sample data; must load before backend modules)
 
 from exception_engine import calculate_priority_and_sla, get_ageing_bucket, update_sla_statuses
 from app import create_app
@@ -30,6 +31,43 @@ class TestExceptionWorkflow(unittest.TestCase):
         self.assertEqual(priority, 'Low')
         expected_due = datetime.now() + timedelta(days=7)
         self.assertAlmostEqual((due_date - expected_due).total_seconds(), 0, delta=10)
+
+    def test_priority_uses_rupee_thresholds(self):
+        # 'Missing Transaction' has no type override, so priority comes purely from the amount
+        cases = [
+            (1_000_000, 'Critical'), (999_999.99, 'High'),   # ₹10 lakh boundary
+            (100_000, 'High'), (99_999.99, 'Medium'),        # ₹1 lakh boundary
+            (10_000, 'Medium'), (9_999.99, 'Low'),           # ₹10,000 boundary
+            (75_000, 'Medium'),                              # was 'Critical' under the old dollar-sized limits
+        ]
+        for amount, expected in cases:
+            priority, _, _ = calculate_priority_and_sla('Missing Transaction', amount)
+            self.assertEqual(priority, expected, amount)
+
+    def test_format_inr_uses_indian_grouping(self):
+        from config import format_inr
+        self.assertEqual(format_inr(1234567.5), '₹12,34,567.50')
+        self.assertEqual(format_inr(500000), '₹5,00,000.00')
+        self.assertEqual(format_inr(999), '₹999.00')
+        self.assertEqual(format_inr(-45), '-₹45.00')
+
+    def test_approval_required_at_rupee_threshold(self):
+        # An analyst resolving a ₹5,00,000 (non-critical type) exception is routed to manager approval
+        from auth import generate_jwt
+        conn = get_db()
+        analyst = conn.execute("SELECT * FROM users WHERE role = 'reconciliation_analyst' LIMIT 1").fetchone()
+        txn_id = conn.execute("SELECT id FROM transactions LIMIT 1").fetchone()['id']
+        cur = conn.execute("""
+            INSERT INTO exceptions (exception_code, transaction_id, exception_type, description, amount, currency, priority, status, due_date)
+            VALUES ('EXC-INR-APPROVAL', ?, 'Amount Mismatch', 'threshold test', 500000, 'INR', 'High', 'New', '2099-01-01 00:00:00')
+        """, (txn_id,))
+        conn.commit()
+        exc_id = cur.lastrowid
+        conn.close()
+        token = generate_jwt(dict(analyst))
+        res = self.client.put(f'/api/exceptions/{exc_id}/status', headers={'Authorization': f'Bearer {token}'},
+                              json={'status': 'Resolved', 'resolution_summary': 'fee posted'})
+        self.assertEqual(res.get_json().get('status'), 'Pending Approval')
 
     def test_ageing_bucket_mapping(self):
         self.assertEqual(get_ageing_bucket(0), '0–1 Days')
@@ -59,7 +97,12 @@ class TestExceptionWorkflow(unittest.TestCase):
         data = res_detail.get_json()
         self.assertIn('exception', data)
         self.assertIn('ai_recommendation', data)
-        self.assertIn('confidence', data['ai_recommendation'])
+        rec = data['ai_recommendation']
+        self.assertIn('probable_root_cause', rec)
+        self.assertIn('basis', rec)
+        # The suggestion is a lookup by exception type, so no invented confidence score or model name
+        self.assertNotIn('confidence', rec)
+        self.assertNotIn('ai_model', rec)
 
     def test_exception_comment_addition(self):
         res = self.client.get('/api/exceptions?limit=1', headers={'Authorization': f'Bearer {self.token}'})

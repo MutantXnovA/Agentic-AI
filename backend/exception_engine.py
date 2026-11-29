@@ -2,8 +2,29 @@ import uuid
 import sqlite3
 from datetime import datetime, timedelta
 from database import get_db
+from config import Config
 
-def calculate_priority_and_sla(exc_type: str, amount: float) -> tuple[str, str, datetime]:
+def get_sla_policy(conn=None) -> dict:
+    """
+    SLA targets per priority from the sla_rules table (editable in Settings):
+    {priority: (allowed_hours, warning_hours)}. Falls back to Config.SLA_DEFAULTS for any
+    priority that has no row, with the warning point at half the allowed time.
+    """
+    policy = {p: (h, max(1, h // 2)) for p, h in Config.SLA_DEFAULTS.items()}
+    own_conn = conn is None
+    try:
+        if own_conn:
+            conn = get_db()
+        for row in conn.execute("SELECT priority, allowed_hours, warning_hours FROM sla_rules WHERE is_active = 1"):
+            policy[row['priority']] = (int(row['allowed_hours']), int(row['warning_hours']))
+    except sqlite3.Error:
+        pass  # table not created yet: defaults apply
+    finally:
+        if own_conn and conn is not None:
+            conn.close()
+    return policy
+
+def calculate_priority_and_sla(exc_type: str, amount: float, conn=None) -> tuple[str, str, datetime]:
     """
     Calculates Exception Priority, Severity, and SLA Due Date.
     """
@@ -11,29 +32,23 @@ def calculate_priority_and_sla(exc_type: str, amount: float) -> tuple[str, str, 
     priority = 'Low'
     severity = 'Low'
     
-    if amount >= 10000 or exc_type in ['Failed Payment', 'Settlement Difference', 'Duplicate Transaction', 'Overpayment']:
+    limits = Config.PRIORITY_THRESHOLDS  # rupee amounts, see config.py
+    if amount >= limits['Critical'] or exc_type in ['Failed Payment', 'Settlement Difference', 'Duplicate Transaction', 'Overpayment']:
         priority = 'Critical'
         severity = 'Critical'
-    elif amount >= 1000 or exc_type in ['Bank Fee Difference', 'Currency Mismatch', 'Unknown Transaction']:
+    elif amount >= limits['High'] or exc_type in ['Bank Fee Difference', 'Currency Mismatch', 'Unknown Transaction']:
         priority = 'High'
         severity = 'High'
-    elif amount >= 100 or exc_type in ['Amount Mismatch', 'Date Mismatch', 'Reference Mismatch', 'Partial Payment']:
+    elif amount >= limits['Medium'] or exc_type in ['Amount Mismatch', 'Date Mismatch', 'Reference Mismatch', 'Partial Payment']:
         priority = 'Medium'
         severity = 'Medium'
     else:
         priority = 'Low'
         severity = 'Low'
         
-    # Calculate SLA due date
-    now = datetime.now()
-    if priority == 'Critical':
-        due_date = now + timedelta(hours=4)
-    elif priority == 'High':
-        due_date = now + timedelta(hours=24)
-    elif priority == 'Medium':
-        due_date = now + timedelta(days=3)
-    else:
-        due_date = now + timedelta(days=7)
+    # SLA due date from the configured policy for this priority
+    allowed_hours, _ = get_sla_policy(conn)[priority]
+    due_date = datetime.now() + timedelta(hours=allowed_hours)
         
     return priority, severity, due_date
 
@@ -57,7 +72,7 @@ def create_exception_for_discrepancy(conn, txn_id: int, recon_res_id: int, exc_t
     cursor = conn.cursor()
     
     exc_code = f"EXC-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:5].upper()}"
-    priority, severity, due_date = calculate_priority_and_sla(exc_type, amount)
+    priority, severity, due_date = calculate_priority_and_sla(exc_type, amount, conn)
     
     if not owner_id:
         try:
@@ -79,7 +94,7 @@ def create_exception_for_discrepancy(conn, txn_id: int, recon_res_id: int, exc_t
     cursor.execute("""
         INSERT INTO notifications (user_id, title, message, type, link)
         VALUES (?, ?, ?, 'warning', ?)
-    """, (owner_id, f"New Exception Assigned: {exc_code}", f"Priority: {priority} - {exc_type} (${amount:,.2f})", f"/exceptions?id={exc_id}"))
+    """, (owner_id, f"New Exception Assigned: {exc_code}", f"Priority: {priority} - {exc_type} ({currency} {amount:,.2f})", f"/exceptions?id={exc_id}"))
 
     return {
         'id': exc_id,
@@ -107,13 +122,13 @@ def update_sla_statuses():
     conn = None
     try:
         conn = get_db()
-        conn.execute("PRAGMA journal_mode=WAL;")
         cursor = conn.cursor()
-        
-        cursor.execute("SELECT id, created_at, due_date, status, priority FROM exceptions WHERE status NOT IN ('Closed', 'Resolved')")
+
+        cursor.execute("SELECT id, created_at, due_date, status, priority, sla_status, ageing_days FROM exceptions WHERE status NOT IN ('Closed', 'Resolved')")
         open_exceptions = cursor.fetchall()
         
         now = datetime.now()
+        policy = get_sla_policy(conn)
         
         for exc in open_exceptions:
             created_at = parse_timestamp(exc['created_at'])
@@ -126,10 +141,17 @@ def update_sla_statuses():
             sla_status = 'Within SLA'
             if now > due_date:
                 sla_status = 'SLA Breached'
-            elif 0 <= (due_date - now).total_seconds() < 7200: # Within 2 hours of breach
-                sla_status = 'At Risk'
+            else:
+                # At Risk once the configured warning point has passed. Measured back from due_date
+                # (local time, like `now`) rather than created_at (SQLite stores that in UTC).
+                allowed_hours, warning_hours = policy.get(exc['priority'], (2, 0))
+                risk_window_hours = max(0, allowed_hours - warning_hours)
+                if (due_date - now).total_seconds() <= risk_window_hours * 3600:
+                    sla_status = 'At Risk'
                 
-            cursor.execute("UPDATE exceptions SET sla_status = ?, ageing_days = ? WHERE id = ?", (sla_status, ageing_days, exc['id']))
+            # Only write rows that changed: on a hosted database every UPDATE is a network round trip
+            if sla_status != exc['sla_status'] or ageing_days != exc['ageing_days']:
+                cursor.execute("UPDATE exceptions SET sla_status = ?, ageing_days = ? WHERE id = ?", (sla_status, ageing_days, exc['id']))
             
         conn.commit()
     except sqlite3.OperationalError as e:

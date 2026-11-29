@@ -12,7 +12,7 @@ async function renderRulesView() {
         <p class="page-subtitle">Define deterministic matching rules, Priorities 1-N, date/amount tolerances, and fuzzy thresholds</p>
       </div>
       <div>
-        <button class="btn btn-primary" onclick="openCreateRuleModal()"><i class="fa-solid fa-plus"></i> Create New Rule</button>
+        <button class="btn btn-primary" onclick="openRuleModal()"><i class="fa-solid fa-plus"></i> Create New Rule</button>
       </div>
     </div>
 
@@ -43,28 +43,46 @@ async function renderRulesView() {
   loadRulesPipeline();
 }
 
+let rulesCache = [];
+
+const RULE_FIELD_OPTIONS = [
+  ['external_txn_id', 'Transaction ID'],
+  ['ref_number', 'Reference Number'],
+  ['amount', 'Amount'],
+  ['currency', 'Currency'],
+  ['txn_date', 'Transaction Date'],
+  ['counterparty', 'Counterparty Name']
+];
+
 async function loadRulesPipeline() {
   const res = await apiRequest('/api/rules');
   if (!res) return;
+  rulesCache = res.rules;
 
   const tbody = document.getElementById('rules-table-body');
+  if (!tbody) return;
+  if (!res.rules.length) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-dim); padding: 24px;">No rules yet. Create one to start matching.</td></tr>`;
+    return;
+  }
   tbody.innerHTML = res.rules.map(r => {
     const fieldsArr = Array.isArray(r.match_fields) ? r.match_fields : JSON.parse(r.match_fields || '[]');
-    const fieldsBadges = fieldsArr.map(f => `<span class="badge" style="background: var(--primary-glow); color: var(--primary); margin-right: 4px;">${f}</span>`).join('');
+    const fieldsBadges = fieldsArr.map(f => `<span class="badge badge-brand badge-code" style="margin-right: 4px;">${escapeHtml(f)}</span>`).join('');
 
     return `
-      <tr>
-        <td><strong style="color: var(--primary); font-size: 16px;">Rule ${r.priority}</strong></td>
-        <td><strong>${r.rule_name}</strong><br><span style="font-size: 11px; color: var(--text-dim);">${r.description || ''}</span></td>
+      <tr style="${r.is_active ? '' : 'opacity: 0.6;'}">
+        <td><strong style="color: var(--primary);">${r.priority}</strong></td>
+        <td><strong>${escapeHtml(r.rule_name)}</strong>${r.description ? `<br><span style="font-size: 11.5px; color: var(--text-dim); white-space: normal;">${escapeHtml(r.description)}</span>` : ''}</td>
         <td>${fieldsBadges}</td>
-        <td>±${r.date_tolerance_days} Days</td>
-        <td>$${r.amount_tolerance.toFixed(2)}</td>
+        <td>±${r.date_tolerance_days} days</td>
+        <td>${formatMoney(r.amount_tolerance)}</td>
         <td>${r.fuzzy_threshold}%</td>
-        <td><span class="badge ${r.is_active ? 'badge-matched' : 'badge-unmatched'}">${r.is_active ? 'Active' : 'Disabled'}</span></td>
+        <td><span class="badge ${r.is_active ? 'badge-matched' : 'badge-neutral'}">${r.is_active ? 'Active' : 'Disabled'}</span></td>
         <td>
-          <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="toggleRuleActive(${r.id}, ${r.is_active ? 0 : 1})">
-            ${r.is_active ? 'Disable' : 'Enable'}
-          </button>
+          <div style="display: flex; gap: 6px;">
+            <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="openRuleModal(${r.id})"><i class="fa-solid fa-pen"></i> Edit</button>
+            <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="toggleRuleActive(${r.id}, ${r.is_active ? 0 : 1})">${r.is_active ? 'Disable' : 'Enable'}</button>
+          </div>
         </td>
       </tr>
     `;
@@ -74,88 +92,86 @@ async function loadRulesPipeline() {
 async function toggleRuleActive(ruleId, newActiveState) {
   const res = await apiRequest(`/api/rules/${ruleId}`, 'PUT', { is_active: newActiveState });
   if (res) {
-    showToast('Rule status updated successfully', 'success');
+    showToast(newActiveState ? 'Rule enabled' : 'Rule disabled', 'success');
     loadRulesPipeline();
   }
 }
 
-function openCreateRuleModal() {
+// Create (no id) or edit (id) a matching rule
+function openRuleModal(ruleId = null) {
+  const r = ruleId ? rulesCache.find(x => x.id === ruleId) : null;
+  const fields = r ? (Array.isArray(r.match_fields) ? r.match_fields : JSON.parse(r.match_fields || '[]')) : ['ref_number', 'amount', 'txn_date'];
+  const nextPriority = rulesCache.length ? Math.max(...rulesCache.map(x => x.priority)) + 1 : 1;
+
   const html = `
-    <div style="display: flex; flex-direction: column; gap: 12px;">
+    <div style="display: flex; flex-direction: column; gap: 14px;">
       <div>
-        <label class="filter-label">Rule Name:</label>
-        <input type="text" class="input-control" id="rule-name-input" placeholder="e.g. Rule 5: Reference + Date ±2 Days" style="width: 100%;">
+        <label class="filter-label" for="rule-name-input">Rule name *</label>
+        <input type="text" class="input-control" id="rule-name-input" value="${escapeHtml(r ? r.rule_name : '')}" placeholder="e.g. Reference + Date ±2 Days" style="width: 100%;">
       </div>
-
       <div>
-        <label class="filter-label">Execution Priority (1 = Highest):</label>
-        <input type="number" class="input-control" id="rule-prio-input" value="5" style="width: 100%;">
+        <label class="filter-label" for="rule-desc-input">Description</label>
+        <input type="text" class="input-control" id="rule-desc-input" value="${escapeHtml(r && r.description ? r.description : '')}" placeholder="What this rule is for" style="width: 100%;">
       </div>
-
-      <div>
-        <label class="filter-label">Matching Fields (Select fields that must match):</label>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px;">
-          <label><input type="checkbox" id="chk-ext-id" value="external_txn_id"> Transaction ID</label>
-          <label><input type="checkbox" id="chk-ref" value="ref_number" checked> Reference Number</label>
-          <label><input type="checkbox" id="chk-amount" value="amount" checked> Amount</label>
-          <label><input type="checkbox" id="chk-date" value="txn_date" checked> Transaction Date</label>
-          <label><input type="checkbox" id="chk-counterparty" value="counterparty"> Counterparty Name</label>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+        <div>
+          <label class="filter-label" for="rule-prio-input">Run order (1 runs first) *</label>
+          <input type="number" min="1" class="input-control" id="rule-prio-input" value="${r ? r.priority : nextPriority}" style="width: 100%;">
+        </div>
+        <div>
+          <label class="filter-label" for="rule-fuzzy-input">Fuzzy text threshold (%)</label>
+          <input type="number" min="50" max="100" class="input-control" id="rule-fuzzy-input" value="${r ? r.fuzzy_threshold : 85}" style="width: 100%;">
+        </div>
+        <div>
+          <label class="filter-label" for="rule-date-tol">Date tolerance (± days)</label>
+          <input type="number" min="0" max="30" class="input-control" id="rule-date-tol" value="${r ? r.date_tolerance_days : 0}" style="width: 100%;">
+        </div>
+        <div>
+          <label class="filter-label" for="rule-amount-tol">Amount tolerance (₹)</label>
+          <input type="number" min="0" step="0.01" class="input-control" id="rule-amount-tol" value="${r ? r.amount_tolerance : 0}" style="width: 100%;">
         </div>
       </div>
-
       <div>
-        <label class="filter-label">Date Tolerance (Days):</label>
-        <select class="select-control" id="rule-date-tol" style="width: 100%;">
-          <option value="0">0 Days (Exact Date)</option>
-          <option value="1">±1 Day</option>
-          <option value="2">±2 Days</option>
-          <option value="3">±3 Days</option>
-        </select>
-      </div>
-
-      <div>
-        <label class="filter-label">Amount Tolerance ($):</label>
-        <input type="number" step="0.1" class="input-control" id="rule-amount-tol" value="0.0" style="width: 100%;">
+        <span class="filter-label">Fields that must match *</span>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px;">
+          ${RULE_FIELD_OPTIONS.map(([key, label]) => `
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 13px;"><input type="checkbox" class="rule-field-chk" value="${key}" ${fields.includes(key) ? 'checked' : ''}> ${label}</label>`).join('')}
+        </div>
+        <p style="font-size: 12px; color: var(--text-dim); margin-top: 6px;">Reference and counterparty use the fuzzy threshold; amount and date use the tolerances.</p>
       </div>
     </div>
   `;
 
   const footer = `
     <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
-    <button class="btn btn-primary" onclick="submitCreateRule()"><i class="fa-solid fa-save"></i> Save Rule</button>
+    <button class="btn btn-primary" onclick="submitRule(${r ? r.id : 'null'})"><i class="fa-solid fa-save"></i> ${r ? 'Save Changes' : 'Create Rule'}</button>
   `;
 
-  openModal('Create New Reconciliation Rule', html, footer);
+  openModal(r ? `Edit Rule: ${r.rule_name}` : 'Create Matching Rule', html, footer);
 }
 
-async function submitCreateRule() {
-  const name = document.getElementById('rule-name-input').value;
-  const prio = parseInt(document.getElementById('rule-prio-input').value);
-  const dateTol = parseInt(document.getElementById('rule-date-tol').value);
-  const amountTol = parseFloat(document.getElementById('rule-amount-tol').value);
+async function submitRule(ruleId) {
+  const payload = {
+    rule_name: document.getElementById('rule-name-input').value.trim(),
+    description: document.getElementById('rule-desc-input').value.trim(),
+    priority: parseInt(document.getElementById('rule-prio-input').value),
+    fuzzy_threshold: parseInt(document.getElementById('rule-fuzzy-input').value),
+    date_tolerance_days: parseInt(document.getElementById('rule-date-tol').value),
+    amount_tolerance: parseFloat(document.getElementById('rule-amount-tol').value),
+    match_fields: [...document.querySelectorAll('.rule-field-chk:checked')].map(c => c.value)
+  };
 
-  const fields = [];
-  if (document.getElementById('chk-ext-id').checked) fields.push('external_txn_id');
-  if (document.getElementById('chk-ref').checked) fields.push('ref_number');
-  if (document.getElementById('chk-amount').checked) fields.push('amount');
-  if (document.getElementById('chk-date').checked) fields.push('txn_date');
-  if (document.getElementById('chk-counterparty').checked) fields.push('counterparty');
-
-  if (!name || fields.length === 0) {
+  if (!payload.rule_name || payload.match_fields.length === 0) {
     showToast('Rule name and at least one matching field are required.', 'error');
     return;
   }
 
-  const res = await apiRequest('/api/rules', 'POST', {
-    rule_name: name,
-    priority: prio,
-    match_fields: fields,
-    date_tolerance_days: dateTol,
-    amount_tolerance: amountTol
-  });
+  const res = ruleId
+    ? await apiRequest(`/api/rules/${ruleId}`, 'PUT', payload)
+    : await apiRequest('/api/rules', 'POST', payload);
 
   if (res) {
-    showToast('Matching rule saved successfully', 'success');
+    showToast(ruleId ? 'Rule updated' : 'Rule created', 'success');
     closeModal();
     renderRulesView();
   }

@@ -10,7 +10,10 @@ def parse_date(date_str) -> datetime:
     s = str(date_str).strip().replace('T', ' ')
     if len(s) > 19:
         s = s[:19]
-    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d', '%d/%m/%Y', '%m/%d/%Y', '%Y/%m/%d', '%d-%m-%Y', '%Y-%m-%d %H:%M'):
+    # Day-first formats come before month-first ones: Indian bank and Tally exports are day-first
+    # (e.g. HDFC '05/11/26', Tally '05-Nov-2026').
+    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d', '%d/%m/%Y', '%d/%m/%y', '%d-%b-%Y', '%d-%b-%y', '%d %b %Y',
+                '%d-%m-%Y', '%d-%m-%y', '%d.%m.%Y', '%m/%d/%Y', '%Y/%m/%d', '%Y-%m-%d %H:%M'):
         try:
             return datetime.strptime(s, fmt)
         except ValueError:
@@ -95,7 +98,13 @@ def evaluate_pair(txn_a: dict, txn_b: dict, rule: dict) -> tuple[bool, float, di
                 field_match_count += 1
                 total_score += 100.0
             else:
-                # Try fuzzy reference match
+                # Fuzzy reference match, for formatting differences only (e.g. 'HDFCR00123' vs 'HDFC00123').
+                # References whose numbers differ are different payments however similar they look
+                # (UTRs differing in one digit would otherwise score >90%).
+                digits_a = re.sub(r'\D', '', ref_a)
+                digits_b = re.sub(r'\D', '', ref_b)
+                if digits_a != digits_b:
+                    return False, 0.0, diff_details
                 sim = fuzzy_ratio(ref_a, ref_b)
                 if sim >= fuzzy_thresh:
                     field_match_count += 1
@@ -127,5 +136,16 @@ def evaluate_pair(txn_a: dict, txn_b: dict, rule: dict) -> tuple[bool, float, di
             else:
                 return False, 0.0, diff_details
 
-    final_score = round(total_score / len(match_fields), 2) if match_fields else 0.0
+        elif field == 'currency':
+            if txn_a.get('currency') and txn_a.get('currency') == txn_b.get('currency'):
+                field_match_count += 1
+                total_score += 100.0
+            else:
+                return False, 0.0, diff_details
+
+    # Average only over fields that were actually scored, so an unrecognised
+    # field name cannot silently drag the score down.
+    if field_match_count == 0:
+        return False, 0.0, diff_details
+    final_score = round(total_score / field_match_count, 2)
     return True, final_score, diff_details

@@ -3,7 +3,143 @@ import json
 from datetime import datetime
 from config import Config
 
+
+# ---------------------------------------------------------------------------------------------
+# Hosted database (Turso / libSQL) support.
+# Locally the app uses a SQLite file through Python's sqlite3. On Vercel there is no persistent
+# disk, so when TURSO_DATABASE_URL is set the same SQL runs on a hosted libSQL (SQLite) database.
+# The small wrapper below makes libSQL rows and errors behave like sqlite3's, so the rest of the
+# code is identical in both places.
+# ---------------------------------------------------------------------------------------------
+
+class _Row(tuple):
+    """Like sqlite3.Row: row[0], row['name'], row.keys(), dict(row), iteration over values."""
+    def __new__(cls, values, columns):
+        obj = super().__new__(cls, values)
+        obj._columns = columns
+        return obj
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            try:
+                return tuple.__getitem__(self, self._columns.index(key))
+            except ValueError:
+                raise IndexError(f"No item with that key: {key}") from None
+        return tuple.__getitem__(self, key)
+
+    def keys(self):
+        return list(self._columns)
+
+
+def _translate_error(exc):
+    """libSQL raises ValueError; callers expect sqlite3's exception types."""
+    msg = str(exc)
+    if 'constraint' in msg.lower():
+        return sqlite3.IntegrityError(msg)
+    return sqlite3.OperationalError(msg)
+
+
+class _LibsqlCursor:
+    def __init__(self, cursor):
+        self._cur = cursor
+
+    def _columns(self):
+        return [d[0] for d in (self._cur.description or [])]
+
+    def execute(self, sql, params=()):
+        try:
+            self._cur.execute(sql, tuple(params))
+        except ValueError as e:
+            raise _translate_error(e) from e
+        return self
+
+    def executemany(self, sql, seq):
+        try:
+            self._cur.executemany(sql, [tuple(p) for p in seq])
+        except ValueError as e:
+            raise _translate_error(e) from e
+        return self
+
+    def fetchone(self):
+        row = self._cur.fetchone()
+        return None if row is None else _Row(row, self._columns())
+
+    def fetchall(self):
+        cols = self._columns()
+        return [_Row(r, cols) for r in self._cur.fetchall()]
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+    @property
+    def lastrowid(self):
+        return self._cur.lastrowid
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+    @property
+    def description(self):
+        return self._cur.description
+
+
+class _LibsqlConnection:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def cursor(self):
+        return _LibsqlCursor(self._conn.cursor())
+
+    def execute(self, sql, params=()):
+        return self.cursor().execute(sql, params)
+
+    def executemany(self, sql, seq):
+        return self.cursor().executemany(sql, seq)
+
+    def executescript(self, script):
+        try:
+            self._conn.executescript(script)
+        except ValueError as e:
+            raise _translate_error(e) from e
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+    # sqlite3 connections work as context managers (commit on success, rollback on error)
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.commit()
+        else:
+            self.rollback()
+        return False
+
+
+def is_hosted_db() -> bool:
+    return bool(Config.TURSO_DATABASE_URL)
+
+
 def get_db():
+    if is_hosted_db():
+        import libsql  # only needed in production
+        url = Config.TURSO_DATABASE_URL
+        conn = libsql.connect(url, auth_token=Config.TURSO_AUTH_TOKEN or '', timeout=30.0)
+        wrapped = _LibsqlConnection(conn)
+        wrapped.execute("PRAGMA foreign_keys = ON;")
+        if not url.split(':', 1)[0] in ('libsql', 'https', 'http', 'wss', 'ws'):
+            # A local libSQL file (used to test this code path): same concurrency as the SQLite setup
+            wrapped.execute("PRAGMA journal_mode=WAL;")
+        return wrapped
+
     conn = sqlite3.connect(Config.DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
     # Enable foreign key constraints
@@ -21,7 +157,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT UNIQUE NOT NULL,
-            email TEXT UNIQUE NOT NULL,
+            email TEXT UNIQUE,  -- optional: some staff have no email; still unique when given
             password_hash TEXT NOT NULL,
             salt TEXT NOT NULL,
             full_name TEXT NOT NULL,
@@ -60,7 +196,7 @@ def init_db():
             code TEXT UNIQUE NOT NULL,
             name TEXT NOT NULL,
             country TEXT,
-            currency TEXT DEFAULT 'USD'
+            currency TEXT DEFAULT 'INR'
         )
     ''')
     
@@ -340,6 +476,18 @@ def init_db():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_txn_source ON transactions(source_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_txn_matched ON transactions(is_matched);")
     
+    # Files uploaded for import, kept between the preview and confirm steps (no shared disk on serverless hosts)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS pending_uploads (
+            id TEXT PRIMARY KEY,
+            filename TEXT NOT NULL,
+            content TEXT NOT NULL,
+            uploaded_by INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (uploaded_by) REFERENCES users(id)
+        )
+    ''')
+
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_recon_status ON reconciliation_results(match_status);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_exc_status ON exceptions(status);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_exc_priority ON exceptions(priority);")
@@ -350,6 +498,52 @@ def init_db():
     
     conn.commit()
     conn.close()
+    migrate_users_email_optional()
+
+
+def migrate_users_email_optional():
+    """
+    Databases created before email became optional have users.email NOT NULL. SQLite can't drop
+    a NOT NULL constraint in place, so rebuild the table once, keeping every row and id (other
+    tables reference users by id, so their links are unchanged).
+    """
+    conn = get_db()
+    cols = {row['name']: row for row in conn.execute("PRAGMA table_info(users)")}
+    if 'email' not in cols or not cols['email']['notnull']:
+        conn.close()
+        return
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN")
+        conn.execute('''
+            CREATE TABLE users_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                email TEXT UNIQUE,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                full_name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                department TEXT,
+                is_active INTEGER DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        conn.execute('''
+            INSERT INTO users_new (id, username, email, password_hash, salt, full_name, role, department, is_active, created_at, updated_at)
+            SELECT id, username, email, password_hash, salt, full_name, role, department, is_active, created_at, updated_at FROM users
+        ''')
+        conn.execute("DROP TABLE users")
+        conn.execute("ALTER TABLE users_new RENAME TO users")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.close()
+
 
 if __name__ == '__main__':
     init_db()

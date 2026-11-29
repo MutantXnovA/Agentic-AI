@@ -81,7 +81,7 @@
 
 ### 🤖 AI Assistant
 - **Root cause analysis** — rule-guided inference engine for exception diagnosis (Missing Transaction, Amount Mismatch, Duplicate, Currency Mismatch, Failed Payment)
-- **Resolution recommendations** — actionable suggestions with confidence scores
+- **Resolution recommendations** — standard suggested root cause and fix for each exception type
 - **Anomaly detection** — identifies unusual round-amount transactions above $5,000 thresholds
 
 ### 📊 Reporting & Analytics

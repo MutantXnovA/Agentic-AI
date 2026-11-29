@@ -1,0 +1,65 @@
+case_no,scenario,bank_txn_ids,ledger_vch_nos,expected_bank_status,expected_ledger_status,what_it_tests
+1,Exact match,BK0001,VCH-0001,Matched,Matched,"Same date, reference and amount"
+2,Exact match,BK0003,VCH-0005,Matched,Matched,"Same date, reference and amount"
+3,Exact match,BK0005,VCH-0008,Matched,Matched,"Same date, reference and amount"
+4,Exact match,BK0007,VCH-0012,Matched,Matched,"Same date, reference and amount"
+5,Exact match,BK0010,VCH-0015,Matched,Matched,"Same date, reference and amount"
+6,Exact match,BK0014,VCH-0018,Matched,Matched,"Same date, reference and amount"
+7,Exact match,BK0021,VCH-0021,Matched,Matched,"Same date, reference and amount"
+8,Exact match,BK0022,VCH-0022,Matched,Matched,"Same date, reference and amount"
+9,Exact match,BK0025,VCH-0023,Matched,Matched,"Same date, reference and amount"
+10,Exact match,BK0027,VCH-0025,Matched,Matched,"Same date, reference and amount"
+11,Exact match,BK0030,VCH-0028,Matched,Matched,"Same date, reference and amount"
+12,Exact match,BK0032,VCH-0029,Matched,Matched,"Same date, reference and amount"
+13,Exact match,BK0034,VCH-0031,Matched,Matched,"Same date, reference and amount"
+14,Exact match,BK0036,VCH-0032,Matched,Matched,"Same date, reference and amount"
+15,Exact match,BK0039,VCH-0035,Matched,Matched,"Same date, reference and amount"
+16,Exact match,BK0040,VCH-0037,Matched,Matched,"Same date, reference and amount"
+17,Exact match,BK0044,VCH-0040,Matched,Matched,"Same date, reference and amount"
+18,Exact match,BK0048,VCH-0042,Matched,Matched,"Same date, reference and amount"
+19,Exact match,BK0051,VCH-0045,Matched,Matched,"Same date, reference and amount"
+20,Exact match,BK0052,VCH-0046,Matched,Matched,"Same date, reference and amount"
+21,Exact match,BK0053,VCH-0047,Matched,Matched,"Same date, reference and amount"
+22,Exact match,BK0054,VCH-0048,Matched,Matched,"Same date, reference and amount"
+23,Exact match,BK0056,VCH-0050,Matched,Matched,"Same date, reference and amount"
+24,Exact match,BK0058,VCH-0052,Matched,Matched,"Same date, reference and amount"
+25,Exact match,BK0059,VCH-0053,Matched,Matched,"Same date, reference and amount"
+26,Exact match,BK0062,VCH-0054,Matched,Matched,"Same date, reference and amount"
+27,Exact match,BK0002,VCH-0002,Matched,Matched,"Same date, reference and amount"
+28,Exact match,BK0004,VCH-0006,Matched,Matched,"Same date, reference and amount"
+29,Exact match,BK0006,VCH-0009,Matched,Matched,"Same date, reference and amount"
+30,Exact match,BK0008,VCH-0013,Matched,Matched,"Same date, reference and amount"
+31,Timing difference,BK0045,VCH-0038,Matched,Matched,Bank posts 1 day(s) after the ledger: still a match
+32,Timing difference,BK0035,VCH-0030,Matched,Matched,Bank posts 1 day(s) after the ledger: still a match
+33,Timing difference,BK0041,VCH-0033,Matched,Matched,Bank posts 2 day(s) after the ledger: still a match
+34,Timing difference,BK0011,VCH-0010,Matched,Matched,Bank posts 2 day(s) after the ledger: still a match
+35,Timing difference,BK0015,VCH-0011,Matched,Matched,Bank posts 3 day(s) after the ledger: still a match
+36,Rounding difference,BK0009,VCH-0014,Matched,Matched,"Amounts differ by Rs 0.25 (rounding, within Rs 1 tolerance)"
+37,Rounding difference,BK0026,VCH-0024,Matched,Matched,"Amounts differ by Rs 0.60 (rounding, within Rs 1 tolerance)"
+38,Rounding difference,BK0012,VCH-0016,Matched,Matched,"Amounts differ by Rs 0.90 (rounding, within Rs 1 tolerance)"
+39,Reference format difference,BK0049,VCH-0043,Matched,Matched,"UTR prefix HDFCR in books vs HDFC at the bank, same number"
+40,Reference format difference,BK0057,VCH-0051,Matched,Matched,"UTR prefix HDFCR in books vs HDFC at the bank, same number"
+41,Reference format difference,BK0050,VCH-0044,Matched,Matched,"UTR prefix HDFCR in books vs HDFC at the bank, same number"
+42,Amount mismatch (fee/TDS),BK0046,VCH-0041,Amount Mismatch,Amount Mismatch,Bank credit is Rs 118.00 short: fee or TDS not booked
+43,Amount mismatch (fee/TDS),BK0016,VCH-0019,Amount Mismatch,Amount Mismatch,Bank credit is Rs 236.00 short: fee or TDS not booked
+44,Amount mismatch (fee/TDS),BK0028,VCH-0026,Amount Mismatch,Amount Mismatch,Bank credit is Rs 590.00 short: fee or TDS not booked
+45,Amount mismatch (fee/TDS),BK0013,VCH-0017,Amount Mismatch,Amount Mismatch,"Bank credit is Rs 1,180.00 short: fee or TDS not booked"
+46,Date mismatch,BK0017,VCH-0003,Date Mismatch,Date Mismatch,"Same reference and amount, 5 days apart (beyond the 3-day tolerance)"
+47,Date mismatch,BK0023,VCH-0007,Date Mismatch,Date Mismatch,"Same reference and amount, 6 days apart (beyond the 3-day tolerance)"
+48,Date mismatch,BK0024,VCH-0004,Date Mismatch,Date Mismatch,"Same reference and amount, 7 days apart (beyond the 3-day tolerance)"
+49,Debit/Credit reversed,BK0055,VCH-0049,Direction Mismatch,Direction Mismatch,"Bank shows money in, books show money out"
+50,Debit/Credit reversed,BK0042,VCH-0039,Direction Mismatch,Direction Mismatch,"Bank shows money in, books show money out"
+51,Duplicate bank posting,BK0018,VCH-0020,Possible Duplicate,Possible Duplicate,Original entry and its ledger match are held until the duplicate is resolved
+52,Duplicate bank posting,BK0019,,Duplicate,,"Second posting of the same reference, amount and date"
+53,Duplicate bank posting,BK0037,VCH-0034,Possible Duplicate,Possible Duplicate,Original entry and its ledger match are held until the duplicate is resolved
+54,Duplicate bank posting,BK0038,,Duplicate,,"Second posting of the same reference, amount and date"
+55,Split settlement,BK0031;BK0033,VCH-0027,Split Match,Split Match,"Ledger Rs 453,266.00 = bank Rs 271,959.60 + Rs 181,306.40"
+56,Split settlement,BK0043;BK0047,VCH-0036,Split Match,Split Match,"Ledger Rs 844,151.00 = bank Rs 506,490.60 + Rs 337,660.40"
+57,Bank only,BK0029,,Unmatched,,Bank charges - NEFT/RTGS: needs to be booked in the ledger
+58,Bank only,BK0060,,Unmatched,,GST on bank charges: needs to be booked in the ledger
+59,Bank only,BK0020,,Unmatched,,Interest on savings: needs to be booked in the ledger
+60,Bank only,BK0061,,Unmatched,,NEFT receipt - remitter not identified: needs to be booked in the ledger
+61,Ledger only,,VCH-0056,,Unmatched,"Cheque issued, not yet presented: timing item, will clear next month"
+62,Ledger only,,VCH-0057,,Unmatched,"Cheque issued, not yet presented: timing item, will clear next month"
+63,Ledger only,,VCH-0055,,Unmatched,"Cash deposited, in transit: timing item, will clear next month"
+64,Ledger only,,VCH-0058,,Unmatched,"NEFT payment initiated on 30-Nov: timing item, will clear next month"

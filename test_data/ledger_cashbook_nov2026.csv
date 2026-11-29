@@ -1,0 +1,59 @@
+Vch No.,Date,Party Name,Ref No.,Narration,Payment,Receipt
+VCH-0001,02-Nov-2026,BlueRiver Consultants,UTIBN202600100026,Payment to BlueRiver Consultants,131196.38,
+VCH-0002,02-Nov-2026,Kaveri Traders,UTIBN202600101589,Receipt from Kaveri Traders,,225346.01
+VCH-0003,02-Nov-2026,Lotus Packaging Pvt Ltd,UTIBN202600102395,Payment to Lotus Packaging Pvt Ltd,158792.45,
+VCH-0004,02-Nov-2026,Aarav Textiles,UTIBN202600102464,Payment to Aarav Textiles,206603.20,
+VCH-0005,03-Nov-2026,Ganesh Electricals,UTIBN202600100065,Receipt from Ganesh Electricals,,358448.82
+VCH-0006,03-Nov-2026,Vistara Events,UTIBN202600101640,Payment to Vistara Events,185773.95,
+VCH-0007,03-Nov-2026,Vistara Events,UTIBN202600102450,Payment to Vistara Events,260277.62,
+VCH-0008,04-Nov-2026,Shree Balaji Hardware,UTIBN202600100149,Receipt from Shree Balaji Hardware,,221385.52
+VCH-0009,04-Nov-2026,Vistara Events,UTIBN202600101707,Receipt from Vistara Events,,277286.59
+VCH-0010,04-Nov-2026,BlueRiver Consultants,UTIBN202600101857,Receipt from BlueRiver Consultants,,183235.98
+VCH-0011,04-Nov-2026,Gupta & Sons,UTIBN202600101946,Receipt from Gupta & Sons,,318539.39
+VCH-0012,05-Nov-2026,Kaveri Traders,UTIBN202600100235,Payment to Kaveri Traders,179232.52,
+VCH-0013,05-Nov-2026,Sahyadri Logistics,UTIBN202600101775,Receipt from Sahyadri Logistics,,369178.38
+VCH-0014,05-Nov-2026,BlueRiver Consultants,UTIBN202600102036,Payment to BlueRiver Consultants,22640.59,
+VCH-0015,06-Nov-2026,Lotus Packaging Pvt Ltd,UTIBN202600100260,Receipt from Lotus Packaging Pvt Ltd,,118459.88
+VCH-0016,06-Nov-2026,Ganesh Electricals,UTIBN202600102143,Payment to Ganesh Electricals,128810.78,
+VCH-0017,06-Nov-2026,Nilgiri Foods,UTIBN202600102371,Receipt from Nilgiri Foods against invoice,,332417.72
+VCH-0018,07-Nov-2026,Deccan Courier Services,UTIBN202600100272,Receipt from Deccan Courier Services,,326831.26
+VCH-0019,07-Nov-2026,Ganesh Electricals,UTIBN202600102219,Receipt from Ganesh Electricals against invoice,,324203.29
+VCH-0020,07-Nov-2026,Gupta & Sons,UTIBN202600102613,Payment to Gupta & Sons,31606.78,
+VCH-0021,08-Nov-2026,Nilgiri Foods,UTIBN202600100369,Receipt from Nilgiri Foods,,129122.08
+VCH-0022,09-Nov-2026,Aarav Textiles,UTIBN202600100424,Receipt from Aarav Textiles,,392065.38
+VCH-0023,10-Nov-2026,Shree Balaji Hardware,UTIBN202600100500,Receipt from Shree Balaji Hardware,,256898.40
+VCH-0024,10-Nov-2026,Aarav Textiles,UTIBN202600102132,Payment to Aarav Textiles,304276.86,
+VCH-0025,11-Nov-2026,Meridian Software Services,UTIBN202600100522,Receipt from Meridian Software Services,,225192.96
+VCH-0026,11-Nov-2026,Vistara Events,UTIBN202600102294,Receipt from Vistara Events against invoice,,194213.70
+VCH-0027,12-Nov-2026,Sahyadri Logistics,INV/2026/1694,Receipt from Sahyadri Logistics (single invoice),,453266.00
+VCH-0028,12-Nov-2026,Deccan Courier Services,UTIBN202600100591,Receipt from Deccan Courier Services,,60650.90
+VCH-0029,13-Nov-2026,Aarav Textiles,UTIBN202600100605,Receipt from Aarav Textiles,,339878.74
+VCH-0030,13-Nov-2026,Orchid Healthcare Supplies,UTIBN202600101817,Receipt from Orchid Healthcare Supplies,,81861.71
+VCH-0031,14-Nov-2026,Nilgiri Foods,UTIBN202600100675,Receipt from Nilgiri Foods,,171775.91
+VCH-0032,15-Nov-2026,Vistara Events,UTIBN202600100700,Receipt from Vistara Events,,173050.11
+VCH-0033,15-Nov-2026,Kaveri Traders,UTIBN202600101846,Receipt from Kaveri Traders,,182510.95
+VCH-0034,15-Nov-2026,Ganesh Electricals,UTIBN202600102703,Payment to Ganesh Electricals,20138.85,
+VCH-0035,16-Nov-2026,Meridian Software Services,UTIBN202600100761,Receipt from Meridian Software Services,,367118.08
+VCH-0036,17-Nov-2026,Orchid Healthcare Supplies,INV/2026/1034,Payment to Orchid Healthcare Supplies (single invoice),844151.00,
+VCH-0037,17-Nov-2026,Pune Office Supplies,UTIBN202600100844,Payment to Pune Office Supplies,370862.08,
+VCH-0038,17-Nov-2026,Pune Office Supplies,UTIBN202600101794,Receipt from Pune Office Supplies,,261176.55
+VCH-0039,17-Nov-2026,Vistara Events,UTIBN202600102583,Payment to Vistara Events (posted on the wrong side),230789.20,
+VCH-0040,18-Nov-2026,Sahyadri Logistics,UTIBN202600100928,Payment to Sahyadri Logistics,93687.32,
+VCH-0041,18-Nov-2026,Deccan Courier Services,UTIBN202600102191,Receipt from Deccan Courier Services against invoice,,79551.62
+VCH-0042,19-Nov-2026,Lotus Packaging Pvt Ltd,UTIBN202600101005,Receipt from Lotus Packaging Pvt Ltd,,355295.74
+VCH-0043,20-Nov-2026,Orchid Healthcare Supplies,HDFCR858027320408,Receipt from Orchid Healthcare Supplies,,308963.49
+VCH-0044,20-Nov-2026,Ganesh Electricals,HDFCR863971576088,Receipt from Ganesh Electricals,,56830.43
+VCH-0045,20-Nov-2026,Gupta & Sons,UTIBN202600101076,Payment to Gupta & Sons,61252.96,
+VCH-0046,21-Nov-2026,Deccan Courier Services,UTIBN202600101167,Receipt from Deccan Courier Services,,281779.39
+VCH-0047,22-Nov-2026,Nilgiri Foods,UTIBN202600101247,Receipt from Nilgiri Foods,,104147.56
+VCH-0048,23-Nov-2026,BlueRiver Consultants,UTIBN202600101328,Receipt from BlueRiver Consultants,,320921.79
+VCH-0049,23-Nov-2026,Lotus Packaging Pvt Ltd,UTIBN202600102513,Payment to Lotus Packaging Pvt Ltd (posted on the wrong side),182805.45,
+VCH-0050,24-Nov-2026,Meridian Software Services,UTIBN202600101390,Receipt from Meridian Software Services,,176061.40
+VCH-0051,25-Nov-2026,BlueRiver Consultants,HDFCR620648509872,Receipt from BlueRiver Consultants,,375317.86
+VCH-0052,25-Nov-2026,Deccan Courier Services,UTIBN202600101402,Receipt from Deccan Courier Services,,18078.16
+VCH-0053,26-Nov-2026,Aarav Textiles,UTIBN202600101479,Payment to Aarav Textiles,371148.29,
+VCH-0054,27-Nov-2026,Pune Office Supplies,UTIBN202600101523,Receipt from Pune Office Supplies,,278595.93
+VCH-0055,28-Nov-2026,Cash,CHQ777015,"Cash deposited, in transit",,25000.00
+VCH-0056,29-Nov-2026,Ganesh Electricals,CHQ845480,"Cheque issued, not yet presented",42300.00,
+VCH-0057,30-Nov-2026,Vistara Events,CHQ121464,"Cheque issued, not yet presented",115000.00,
+VCH-0058,30-Nov-2026,Deccan Courier Services,CHQ329348,NEFT payment initiated on 30-Nov,8850.00,

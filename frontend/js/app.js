@@ -5,12 +5,11 @@
 const state = {
   token: localStorage.getItem('reconx_jwt') || '',
   currentUser: JSON.parse(localStorage.getItem('reconx_user') || 'null'),
-  currentView: 'dashboard',
-  theme: localStorage.getItem('reconx_theme') || 'dark'
+  currentView: 'dashboard'
 };
 
-// Apply Theme
-document.documentElement.setAttribute('data-theme', state.theme);
+// Single light theme: clear any preference saved by the old dark/light toggle
+localStorage.removeItem('reconx_theme');
 
 // API Client Helper
 async function apiRequest(endpoint, method = 'GET', data = null) {
@@ -72,10 +71,65 @@ function showToast(message, type = 'info') {
 function openModal(title, contentHtml, footerHtml = '') {
   document.getElementById('modal-title').innerText = title;
   document.getElementById('modal-body-content').innerHTML = contentHtml;
-  if (footerHtml) {
-    document.getElementById('modal-footer-actions').innerHTML = footerHtml;
-  }
+  // Always reset the footer so buttons from a previous modal never carry over
+  document.getElementById('modal-footer-actions').innerHTML =
+    footerHtml || '<button class="btn btn-secondary" onclick="closeModal()">Close</button>';
   document.getElementById('app-modal').classList.add('active');
+}
+
+// Authenticated file download: sends the token as a header (never in the URL) and saves the response
+async function downloadFile(endpoint, fallbackName = 'export.csv') {
+  try {
+    const res = await fetch(endpoint, { headers: { 'Authorization': `Bearer ${state.token}` } });
+    if (!res.ok) {
+      let msg = `Download failed (${res.status})`;
+      try { msg = (await res.json()).error || msg; } catch (e) { /* not JSON */ }
+      throw new Error(msg);
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/);
+    const filename = match ? match[1] : fallbackName;
+
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Downloaded ${filename}`, 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+// Money: the app works in Indian Rupees. INR shows as ₹ with Indian digit grouping (₹1,50,000.00);
+// any amount that arrived in another currency keeps its own code.
+const APP_CURRENCY = 'INR';
+
+function formatMoney(amount, currency = APP_CURRENCY) {
+  const value = Number(amount) || 0;
+  const code = (currency || APP_CURRENCY).toUpperCase();
+  try {
+    return new Intl.NumberFormat('en-IN', { style: 'currency', currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+  } catch (e) {
+    return `${code} ${value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+}
+
+// Badge class for a reconciliation / transaction status
+function statusBadgeClass(status) {
+  if (!status) return 'badge-neutral';
+  if (['Matched', 'Manual Match', 'Split Match'].includes(status)) return 'badge-matched';
+  if (status.includes('Mismatch')) return 'badge-mismatch';
+  if (status === 'Pending') return 'badge-neutral';
+  return 'badge-unmatched';  // Missing / Unmatched / Duplicate / Possible Duplicate
+}
+
+// Escape user/DB text before putting it into HTML
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function closeModal() {
@@ -104,8 +158,26 @@ function waitForFirebaseAuth() {
   });
 }
 
+let signInOptions = { demo_login: false, firebase: false, min_password_length: 8 };
+
+async function loadSignInOptions() {
+  try {
+    const res = await fetch('/api/auth/options');
+    if (res.ok) signInOptions = await res.json();
+  } catch (e) {
+    console.warn('Could not load sign-in options:', e);
+  }
+  return signInOptions;
+}
+
+function onSignedIn() {
+  updateUserProfileDisplay();
+  loadNotificationBadge();
+  refreshOpenExceptionBadge();
+}
+
+// Start of session: reuse a valid saved token, else demo login when the server allows it, else sign-in screen
 async function autoLoginAsAdmin() {
-  // 1. Check if we already have a valid ReconX session token in localStorage
   if (state.token) {
     try {
       const res = await fetch('/api/auth/me', {
@@ -115,85 +187,128 @@ async function autoLoginAsAdmin() {
         const json = await res.json();
         state.currentUser = json.user;
         localStorage.setItem('reconx_user', JSON.stringify(state.currentUser));
-        updateUserProfileDisplay();
-        loadNotificationBadge();
+        onSignedIn();
         return;
       }
     } catch (e) {
       console.warn('Existing token validation failed:', e);
     }
+    state.token = '';
+    state.currentUser = null;
+    localStorage.removeItem('reconx_jwt');
+    localStorage.removeItem('reconx_user');
   }
 
-  // 2. Automatically log in via Demo Login for immediate, normal app access
-  try {
-    const res = await fetch('/api/auth/demo-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
-    });
-    if (res.ok) {
-      const json = await res.json();
-      state.token = json.token;
-      state.currentUser = json.user;
-      localStorage.setItem('reconx_jwt', state.token);
-      localStorage.setItem('reconx_user', JSON.stringify(state.currentUser));
-      updateUserProfileDisplay();
-      loadNotificationBadge();
-      return;
+  await loadSignInOptions();
+  if (signInOptions.demo_login) {
+    try {
+      const res = await fetch('/api/auth/demo-login', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+      if (res.ok) {
+        const json = await res.json();
+        state.token = json.token;
+        state.currentUser = json.user;
+        localStorage.setItem('reconx_jwt', state.token);
+        localStorage.setItem('reconx_user', JSON.stringify(state.currentUser));
+        onSignedIn();
+        return;
+      }
+    } catch (e) {
+      console.warn('Auto demo login failed:', e);
     }
-  } catch (e) {
-    console.warn('Auto demo login failed:', e);
   }
 
-  // 3. Fallback to login modal
   showLoginModal();
 }
 
 function showLoginModal() {
   const content = `
-    <div style="padding: 16px; display: flex; flex-direction: column; gap: 16px;">
-      
-      <!-- One-Click Demo Mode Banner -->
-      <div style="background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(168, 85, 247, 0.15)); border: 1px solid var(--border-focus); border-radius: 8px; padding: 14px; text-align: center;">
-        <h4 style="color: var(--text-main); margin-bottom: 6px;"><i class="fa-solid fa-bolt" style="color: #f59e0b;"></i> Quick Demo Access</h4>
-        <p style="color: var(--text-muted); font-size: 12px; margin-bottom: 12px;">Launch instantly as Alexander Wright (Super Admin) with pre-seeded test data.</p>
+    <div style="padding: 8px 8px 0; display: flex; flex-direction: column; gap: 14px; max-width: 420px; margin: 0 auto; width: 100%;">
+      <p style="color: var(--text-muted); font-size: 13px;">Sign in with the username or email and password your administrator gave you.</p>
+
+      ${signInOptions.demo_login ? `
+      <div class="callout callout-info" style="text-align: center; margin-bottom: 0;">
+        <h4 style="justify-content: center;"><i class="fa-solid fa-bolt"></i> Demo mode</h4>
         <button class="btn btn-primary" onclick="handleDemoLogin()" style="width: 100%; justify-content: center;">
-          <i class="fa-solid fa-right-to-bracket"></i> One-Click Demo Login (Super Admin)
+          <i class="fa-solid fa-right-to-bracket"></i> Continue as demo admin
         </button>
-      </div>
+      </div>` : ''}
 
-      <div style="display: flex; align-items: center; gap: 10px;">
-        <hr style="flex: 1; border: none; border-top: 1px solid var(--border-color);">
-        <span style="font-size: 11px; color: var(--text-dim); text-transform: uppercase;">or sign in with credentials</span>
-        <hr style="flex: 1; border: none; border-top: 1px solid var(--border-color);">
-      </div>
-
-      <!-- ReconX Enterprise Database Login Form -->
       <div style="display: flex; flex-direction: column; gap: 10px;">
-        <input type="text" id="login-username" class="input-control" placeholder="Username or Email (e.g. admin)" value="admin" style="width: 100%;">
-        <input type="password" id="login-password" class="input-control" placeholder="Password" value="Admin@123" style="width: 100%;">
-        <div id="login-error" style="color: #ef4444; font-size: 12px; display: none;"></div>
-        
-        <div style="display: flex; gap: 8px;">
-          <button class="btn btn-secondary" onclick="handleReconXLogin()" style="flex: 1; justify-content: center;">
-            <i class="fa-solid fa-database"></i> Database Login
-          </button>
-          <button class="btn btn-secondary" onclick="handleFirebaseLogin()" style="flex: 1; justify-content: center;">
-            <i class="fa-brands fa-google"></i> Firebase Sign In
-          </button>
+        <div>
+          <label class="filter-label" for="login-username">Username or email</label>
+          <input type="text" id="login-username" class="input-control" autocomplete="username" style="width: 100%;" onkeydown="if (event.key === 'Enter') document.getElementById('login-password').focus()">
         </div>
+        <div>
+          <label class="filter-label" for="login-password">Password</label>
+          <input type="password" id="login-password" class="input-control" autocomplete="current-password" style="width: 100%;" onkeydown="if (event.key === 'Enter') handleReconXLogin()">
+        </div>
+        <div id="login-error" style="color: var(--danger); font-size: 12px; display: none;"></div>
+        <button class="btn btn-primary" onclick="handleReconXLogin()" style="width: 100%; justify-content: center;">
+          <i class="fa-solid fa-right-to-bracket"></i> Sign In
+        </button>
+        ${signInOptions.firebase ? `
+        <button class="btn btn-secondary" onclick="handleFirebaseLogin()" style="width: 100%; justify-content: center;">
+          <i class="fa-brands fa-google"></i> Sign in with Google
+        </button>` : ''}
       </div>
-
-      <p style="font-size: 11px; color: var(--text-dim); text-align: center; margin-top: 4px;">
-        Demo accounts: <code>admin / Admin@123</code> · <code>manager / Manager@123</code> · <code>analyst1 / Analyst@123</code>
-      </p>
+      <p style="font-size: 12px; color: var(--text-dim);">Forgot your password? Ask a Super Admin to set a new one from <strong>User &amp; Roles</strong>.</p>
     </div>
   `;
-  openModal('ReconX Enterprise Sign-In', content);
-  
+  openModal('Sign in to ReconX', content, '<span style="font-size: 12px; color: var(--text-dim);">Sign in to continue</span>');
+
   const closeBtn = document.querySelector('.modal-header .btn-icon');
   if (closeBtn && !state.token) closeBtn.style.display = 'none';
   const footerBtn = document.getElementById('modal-footer-actions');
   if (footerBtn) footerBtn.innerHTML = '';
+  setTimeout(() => document.getElementById('login-username')?.focus(), 50);
+}
+
+// Any signed-in user can change their own password (topbar name -> Change password)
+function openChangePasswordModal() {
+  const min = signInOptions.min_password_length || 8;
+  const html = `
+    <div style="display: flex; flex-direction: column; gap: 12px; max-width: 420px;">
+      <div>
+        <label class="filter-label" for="pwd-current">Current password</label>
+        <input type="password" class="input-control" id="pwd-current" autocomplete="current-password" style="width: 100%;">
+      </div>
+      <div>
+        <label class="filter-label" for="pwd-new">New password (at least ${min} characters)</label>
+        <input type="password" class="input-control" id="pwd-new" autocomplete="new-password" style="width: 100%;">
+      </div>
+      <div>
+        <label class="filter-label" for="pwd-confirm">Confirm new password</label>
+        <input type="password" class="input-control" id="pwd-confirm" autocomplete="new-password" style="width: 100%;" onkeydown="if (event.key === 'Enter') submitChangePassword()">
+      </div>
+    </div>`;
+  const footer = `
+    <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+    <button class="btn btn-primary" onclick="submitChangePassword()"><i class="fa-solid fa-key"></i> Change Password</button>`;
+  openModal('Change my password', html, footer);
+}
+
+async function submitChangePassword() {
+  const current = document.getElementById('pwd-current').value;
+  const next = document.getElementById('pwd-new').value;
+  const confirmPwd = document.getElementById('pwd-confirm').value;
+  const min = signInOptions.min_password_length || 8;
+  if (!current || !next) {
+    showToast('Fill in your current and new password.', 'error');
+    return;
+  }
+  if (next.length < min) {
+    showToast(`New password must be at least ${min} characters.`, 'error');
+    return;
+  }
+  if (next !== confirmPwd) {
+    showToast('The new passwords do not match.', 'error');
+    return;
+  }
+  const res = await apiRequest('/api/auth/password', 'PUT', { old_password: current, new_password: next });
+  if (res) {
+    showToast('Password changed', 'success');
+    closeModal();
+  }
 }
 
 window.handleDemoLogin = async () => {
@@ -213,6 +328,7 @@ window.handleDemoLogin = async () => {
     
     updateUserProfileDisplay();
     loadNotificationBadge();
+    refreshOpenExceptionBadge();
     closeModal();
     showToast(`Signed in as ${json.user.full_name} (${json.user.role})`, 'success');
     navigateTo(state.currentView || 'dashboard');
@@ -254,6 +370,7 @@ window.handleReconXLogin = async () => {
     
     updateUserProfileDisplay();
     loadNotificationBadge();
+    refreshOpenExceptionBadge();
     closeModal();
     showToast(`Signed in successfully as ${json.user.full_name}`, 'success');
     navigateTo(state.currentView || 'dashboard');
@@ -307,6 +424,22 @@ window.handleFirebaseLogin = async () => {
 };
 
 // Notification Bell & Center Helper
+// Sidebar badge: all open (not Resolved/Closed) exceptions, independent of any page filter
+async function refreshOpenExceptionBadge() {
+  try {
+    const res = await fetch('/api/reports/dashboard?period=all_time', { headers: { 'Authorization': `Bearer ${state.token}` } });
+    if (!res.ok) return;
+    const json = await res.json();
+    const badge = document.getElementById('sidebar-open-exc-count');
+    if (!badge) return;
+    const open = json.kpis.open_exceptions;
+    badge.innerText = open;
+    badge.style.display = open ? '' : 'none';
+  } catch (e) {
+    console.warn('Failed to refresh exception badge:', e);
+  }
+}
+
 async function loadNotificationBadge() {
   if (!state.token) return;
   try {
@@ -366,7 +499,7 @@ async function markAllNotificationsRead() {
 function updateUserProfileDisplay() {
   if (state.currentUser) {
     document.getElementById('topbar-user-fullname').innerText = state.currentUser.full_name || state.currentUser.username;
-    document.getElementById('topbar-user-role').innerText = (state.currentUser.role || 'USER').replace('_', ' ').toUpperCase();
+    document.getElementById('topbar-user-role').innerText = (state.currentUser.role || 'user').replace(/_/g, ' ');
     
     const initials = (state.currentUser.full_name || 'Admin').split(' ').map(n => n[0]).join('').substring(0, 2);
     document.getElementById('user-avatar-initials').innerText = initials;
@@ -383,9 +516,14 @@ async function logoutUser() {
       await window.firebaseAuth.logout();
     } catch (e) {}
   }
-  document.getElementById('topbar-user-fullname').innerText = 'Not Signed In';
-  document.getElementById('topbar-user-role').innerText = 'GUEST';
+  document.getElementById('topbar-user-fullname').innerText = 'Not signed in';
+  document.getElementById('topbar-user-role').innerText = '';
   document.getElementById('user-avatar-initials').innerText = '--';
+  // Don't leave the previous user's data on screen behind the sign-in box
+  document.getElementById('view-content').innerHTML = '';
+  const badge = document.getElementById('sidebar-open-exc-count');
+  if (badge) badge.style.display = 'none';
+  await loadSignInOptions();
   showLoginModal();
 }
 
@@ -433,13 +571,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Logout Button
   document.getElementById('btn-logout').addEventListener('click', logoutUser);
 
-  // Theme Toggle
-  document.getElementById('theme-toggle').addEventListener('click', () => {
-    state.theme = state.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', state.theme);
-    localStorage.setItem('reconx_theme', state.theme);
-  });
-
   // Notification Bell Click
   const notifBell = document.getElementById('notif-bell');
   if (notifBell) {
@@ -461,7 +592,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Initial View Load
-  navigateTo('dashboard');
+  // Initial View Load (only once signed in; otherwise the sign-in box is showing and
+  // a successful sign-in opens the dashboard)
+  if (state.token) navigateTo('dashboard');
 });
 

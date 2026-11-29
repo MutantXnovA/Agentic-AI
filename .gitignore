@@ -22,6 +22,8 @@ node_modules/
 
 # Secrets
 serviceAccountKey.json
+backend/.secret_key
+ADMIN_INITIAL_PASSWORDS.txt
 *.pem
 *.key
 
@@ -31,3 +33,5 @@ backend/uploads/
 # OS
 .DS_Store
 Thumbs.db
+.vercel
+.env*

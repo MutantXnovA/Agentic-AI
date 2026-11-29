@@ -2,7 +2,7 @@
    Transactions View Renderer (Advanced Table & Side-by-Side Split View Modal)
    ========================================================================== */
 
-let txnState = { page: 1, limit: 15, search: '', status: '', source_id: '' };
+let txnState = { page: 1, limit: 15, search: '', status: '', source_id: '', totalPages: 1, selected: new Map() };
 
 async function renderTransactionsView() {
   const container = document.getElementById('view-content');
@@ -14,7 +14,8 @@ async function renderTransactionsView() {
         <p class="page-subtitle">Multi-source financial transaction master ledger with side-by-side reconciliation comparison</p>
       </div>
       <div style="display: flex; gap: 8px;">
-        <button class="btn btn-secondary" onclick="openAnomaliesModal()"><i class="fa-solid fa-wand-magic-sparkles" style="color: #f59e0b;"></i> AI Anomaly Detector</button>
+        <button class="btn btn-secondary" id="btn-match-selected" onclick="matchSelectedTransactions()" disabled title="Select one unmatched transaction from each of two systems"><i class="fa-solid fa-code-merge"></i> Match Selected <span id="txn-selected-count"></span></button>
+        <button class="btn btn-secondary" onclick="openAnomaliesModal()"><i class="fa-solid fa-wand-magic-sparkles" style="color: var(--primary);"></i> AI Anomaly Detector</button>
         <button class="btn btn-secondary" onclick="exportTransactionsCSV()"><i class="fa-solid fa-download"></i> Export CSV</button>
       </div>
     </div>
@@ -23,7 +24,7 @@ async function renderTransactionsView() {
     <div class="filter-bar">
       <div class="filter-group">
         <span class="filter-label">Search:</span>
-        <input type="text" class="input-control" id="txn-search-input" placeholder="Search ID, Ref, Amount..." value="${txnState.search}">
+        <input type="text" class="input-control" id="txn-search-input" placeholder="Search ID, Ref, Amount..." value="${escapeHtml(txnState.search)}" onkeydown="if (event.key === 'Enter') applyTxnFilters()">
       </div>
 
       <div class="filter-group">
@@ -34,8 +35,18 @@ async function renderTransactionsView() {
           <option value="Unmatched" ${txnState.status === 'Unmatched' ? 'selected' : ''}>Unmatched</option>
           <option value="Amount Mismatch" ${txnState.status === 'Amount Mismatch' ? 'selected' : ''}>Amount Mismatch</option>
           <option value="Date Mismatch" ${txnState.status === 'Date Mismatch' ? 'selected' : ''}>Date Mismatch</option>
-          <option value="Pending" ${txnState.status === 'Pending' ? 'selected' : ''}>Pending</option>
+          <option value="Manual Match" ${txnState.status === 'Manual Match' ? 'selected' : ''}>Manual Match</option>
+          <option value="Split Match" ${txnState.status === 'Split Match' ? 'selected' : ''}>Split Match</option>
+          <option value="Direction Mismatch" ${txnState.status === 'Direction Mismatch' ? 'selected' : ''}>Debit/Credit Mismatch</option>
+          <option value="Duplicate" ${txnState.status === 'Duplicate' ? 'selected' : ''}>Duplicate</option>
+          <option value="Possible Duplicate" ${txnState.status === 'Possible Duplicate' ? 'selected' : ''}>Possible Duplicate</option>
+          <option value="Pending" ${txnState.status === 'Pending' ? 'selected' : ''}>Pending (not yet reconciled)</option>
         </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Source:</span>
+        <select class="select-control" id="txn-source-filter"><option value="">All Sources</option></select>
       </div>
 
       <button class="btn btn-primary" onclick="applyTxnFilters()"><i class="fa-solid fa-filter"></i> Apply Filters</button>
@@ -47,7 +58,7 @@ async function renderTransactionsView() {
         <table class="data-table">
           <thead>
             <tr>
-              <th><input type="checkbox"></th>
+              <th title="Select for manual match"><i class="fa-solid fa-link" style="color: var(--text-dim);"></i></th>
               <th>Transaction ID</th>
               <th>Date</th>
               <th>Reference Number</th>
@@ -77,37 +88,81 @@ async function renderTransactionsView() {
     </div>
   `;
 
+  txnState.selected.clear();
+  updateTxnSelectionUI();
+  loadTxnSourceFilter();
   loadTransactionsData();
 }
 
+async function loadTxnSourceFilter() {
+  const res = await apiRequest('/api/ingestion/sources');
+  const sel = document.getElementById('txn-source-filter');
+  if (!res || !sel) return;
+  sel.innerHTML = '<option value="">All Sources</option>' + res.sources.map(s =>
+    `<option value="${s.id}" ${String(s.id) === String(txnState.source_id) ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('');
+}
+
+function toggleTxnSelection(checkbox, txnId, sourceId) {
+  if (checkbox.checked) txnState.selected.set(txnId, sourceId);
+  else txnState.selected.delete(txnId);
+  updateTxnSelectionUI();
+}
+
+function updateTxnSelectionUI() {
+  const btn = document.getElementById('btn-match-selected');
+  const count = document.getElementById('txn-selected-count');
+  if (!btn) return;
+  const n = txnState.selected.size;
+  const sources = new Set(txnState.selected.values());
+  btn.disabled = !(n === 2 && sources.size === 2);
+  btn.classList.toggle('btn-primary', !btn.disabled);
+  btn.classList.toggle('btn-secondary', btn.disabled);
+  count.textContent = n ? `(${n})` : '';
+}
+
+function matchSelectedTransactions() {
+  const ids = [...txnState.selected.keys()];
+  if (ids.length !== 2) return;
+  openManualMatchModal(ids[0], ids[1]);
+}
+
 async function loadTransactionsData() {
-  const query = `page=${txnState.page}&limit=${txnState.limit}&search=${encodeURIComponent(txnState.search)}&status=${txnState.status}`;
+  const query = `page=${txnState.page}&limit=${txnState.limit}&search=${encodeURIComponent(txnState.search)}&status=${encodeURIComponent(txnState.status)}&source_id=${txnState.source_id}`;
   const res = await apiRequest(`/api/transactions?${query}`);
   if (!res) return;
 
+  txnState.totalPages = Math.max(1, res.pagination.total_pages);
+  const prev = document.getElementById('btn-txn-prev');
+  const next = document.getElementById('btn-txn-next');
+  if (prev) prev.disabled = txnState.page <= 1;
+  if (next) next.disabled = txnState.page >= txnState.totalPages;
+
   const tbody = document.getElementById('txn-table-body');
+  if (!tbody) return;
   if (res.transactions.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="11" style="text-align: center; color: var(--text-dim); padding: 30px;">No transactions matching filter criteria.</td></tr>`;
+    const filtered = txnState.search || txnState.status || txnState.source_id;
+    tbody.innerHTML = `<tr><td colspan="11" style="text-align: center; color: var(--text-dim); padding: 30px;">${filtered
+      ? 'No transactions match these filters.'
+      : 'No transactions yet. Import a bank statement or ledger export in <a href="#" onclick="navigateTo(\'ingestion\'); return false;">Data Ingestion</a>.'}</td></tr>`;
+    document.getElementById('txn-pagination-info').innerText = 'No records';
     return;
   }
 
   tbody.innerHTML = res.transactions.map(t => {
-    let badgeClass = 'badge-unmatched';
-    if (t.status === 'Matched') badgeClass = 'badge-matched';
-    else if (t.status.includes('Mismatch')) badgeClass = 'badge-mismatch';
+    const badgeClass = statusBadgeClass(t.status);
 
     return `
       <tr>
-        <td><input type="checkbox"></td>
-        <td><strong style="color: var(--primary); font-family: var(--font-mono);">${t.external_txn_id}</strong></td>
+        <td>${t.is_matched ? '' : `<input type="checkbox" aria-label="Select ${escapeHtml(t.external_txn_id)}" ${txnState.selected.has(t.id) ? 'checked' : ''} onchange="toggleTxnSelection(this, ${t.id}, ${t.source_id})">`}</td>
+        <td><strong style="color: var(--primary); font-family: var(--font-mono);">${escapeHtml(t.external_txn_id)}</strong></td>
         <td>${t.txn_date.substring(0, 10)}</td>
-        <td><code style="font-family: var(--font-mono); color: var(--text-muted);">${t.ref_number || 'N/A'}</code></td>
-        <td><span class="badge" style="background: var(--bg-input); color: var(--text-main);">${t.source_name || 'Source'}</span></td>
-        <td><strong style="color: var(--text-main); font-family: var(--font-mono);">$${parseFloat(t.amount).toLocaleString(undefined, {minimumFractionDigits: 2})}</strong></td>
+        <td>${t.ref_number ? `<code style="font-family: var(--font-mono); color: var(--text-muted);">${escapeHtml(t.ref_number)}</code>` : '<span style="color: var(--text-dim);">—</span>'}</td>
+        <td><span class="badge badge-neutral">${t.source_name || 'Source'}</span></td>
+        <td><strong style="font-family: var(--font-mono);">${formatMoney(t.amount, t.currency)}</strong> <span style="font-size: 11px; color: var(--text-dim);" title="${t.debit_credit}">${t.debit_credit === 'Debit' ? 'Dr' : 'Cr'}</span></td>
         <td>${t.currency}</td>
-        <td>${t.counterparty || 'N/A'}</td>
+        <td>${t.counterparty ? escapeHtml(t.counterparty) : '<span style="color: var(--text-dim);">—</span>'}</td>
         <td><span class="badge ${badgeClass}">${t.status}</span></td>
-        <td>${t.exc_code ? `<span class="badge badge-critical">${t.exc_code}</span>` : '<span style="color: var(--text-dim);">-</span>'}</td>
+        <td>${t.exc_code ? `<span class="badge badge-critical badge-code">${t.exc_code}</span>` : '<span style="color: var(--text-dim);">-</span>'}</td>
         <td>
           <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="viewSideBySideComparison(${t.id})">
             <i class="fa-solid fa-columns"></i> Compare
@@ -123,12 +178,15 @@ async function loadTransactionsData() {
 function applyTxnFilters() {
   txnState.search = document.getElementById('txn-search-input').value.trim();
   txnState.status = document.getElementById('txn-status-filter').value;
+  txnState.source_id = document.getElementById('txn-source-filter').value;
   txnState.page = 1;
   loadTransactionsData();
 }
 
 function changeTxnPage(delta) {
-  txnState.page = Math.max(1, txnState.page + delta);
+  const target = txnState.page + delta;
+  if (target < 1 || target > txnState.totalPages) return;
+  txnState.page = target;
   loadTransactionsData();
 }
 
@@ -152,7 +210,7 @@ async function viewSideBySideComparison(txnId) {
           <h4 style="color: var(--primary); margin-bottom: 12px;"><i class="fa-solid fa-building-columns"></i> SOURCE A: ${a.source_name}</h4>
           <p><strong>Txn ID:</strong> ${a.external_txn_id}</p>
           <p><strong>Ref Number:</strong> ${a.ref_number || 'N/A'}</p>
-          <p><strong>Amount:</strong> $${parseFloat(a.amount).toLocaleString(undefined, {minimumFractionDigits: 2})} ${a.currency}</p>
+          <p><strong>Amount:</strong> ${formatMoney(a.amount, a.currency)}</p>
           <p><strong>Date:</strong> ${a.txn_date}</p>
           <p><strong>Counterparty:</strong> ${a.counterparty}</p>
         </div>
@@ -178,7 +236,7 @@ async function viewSideBySideComparison(txnId) {
           <h4 style="color: var(--primary); margin-bottom: 12px;"><i class="fa-solid fa-building-columns"></i> SOURCE A: ${a.source_name}</h4>
           <p><strong>Txn ID:</strong> ${a.external_txn_id}</p>
           <p><strong>Ref Number:</strong> ${a.ref_number}</p>
-          <p><strong>Amount:</strong> $${parseFloat(a.amount).toLocaleString(undefined, {minimumFractionDigits: 2})} ${a.currency}</p>
+          <p><strong>Amount:</strong> ${formatMoney(a.amount, a.currency)}</p>
           <p><strong>Date:</strong> ${a.txn_date.substring(0, 10)}</p>
           <p><strong>Counterparty:</strong> ${a.counterparty}</p>
         </div>
@@ -187,7 +245,7 @@ async function viewSideBySideComparison(txnId) {
           <h4 style="color: var(--info); margin-bottom: 12px;"><i class="fa-solid fa-book"></i> SOURCE B: ${b.source_name}</h4>
           <p><strong>Txn ID:</strong> ${b.external_txn_id}</p>
           <p><strong>Ref Number:</strong> ${b.ref_number}</p>
-          <p><strong>Amount:</strong> ${diff.amount_match ? `$${parseFloat(b.amount).toLocaleString(undefined, {minimumFractionDigits: 2})} ${b.currency}` : `<span class="diff-highlight">$${parseFloat(b.amount).toLocaleString(undefined, {minimumFractionDigits: 2})} (Diff: $${diff.amount_diff})</span>`}</p>
+          <p><strong>Amount:</strong> ${diff.amount_match ? formatMoney(b.amount, b.currency) : `<span class="diff-highlight">${formatMoney(b.amount, b.currency)} (Diff: ${formatMoney(diff.amount_diff, b.currency)})</span>`}</p>
           <p><strong>Date:</strong> ${diff.date_diff_days === 0 ? b.txn_date.substring(0, 10) : `<span class="diff-highlight">${b.txn_date.substring(0, 10)} (${diff.date_diff_days}d diff)</span>`}</p>
           <p><strong>Counterparty:</strong> ${b.counterparty}</p>
         </div>
@@ -199,8 +257,7 @@ async function viewSideBySideComparison(txnId) {
 }
 
 function exportTransactionsCSV() {
-  const tokenParam = state.token ? `&token=${encodeURIComponent(state.token)}` : '';
-  window.open(`/api/reports/export?type=transactions${tokenParam}`, '_blank');
+  downloadFile('/api/reports/export?type=transactions', 'transactions_report.csv');
 }
 
 async function openAnomaliesModal() {

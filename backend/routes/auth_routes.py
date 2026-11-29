@@ -1,5 +1,7 @@
 from flask import Blueprint, request, jsonify, g
 from auth import verify_password, hash_password, generate_jwt, require_auth
+import auth as auth_module
+from config import Config
 from database import get_db
 from audit import log_audit_event
 
@@ -52,15 +54,17 @@ def login():
 
 @auth_bp.route('/demo-login', methods=['POST'])
 def demo_login():
-    """Auto-login as admin for demo/development mode. Issues a real JWT."""
+    """Passwordless sign-in as the built-in admin, for demos only (Config.DEMO_LOGIN_ENABLED)."""
+    if not Config.DEMO_LOGIN_ENABLED:
+        return jsonify({'error': 'Demo login is turned off. Sign in with your username and password.'}), 403
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE username = 'admin'")
+    cursor.execute("SELECT * FROM users WHERE username = 'admin' AND is_active = 1")
     user = cursor.fetchone()
     conn.close()
 
     if not user:
-        return jsonify({'error': 'Admin user not found. Database may not be seeded.'}), 500
+        return jsonify({'error': 'The demo admin account is not available.'}), 403
 
     user_dict = dict(user)
     token = generate_jwt(user_dict)
@@ -77,6 +81,16 @@ def demo_login():
             'department': user['department']
         }
     })
+
+@auth_bp.route('/options', methods=['GET'])
+def sign_in_options():
+    """Which sign-in methods the login screen should offer."""
+    return jsonify({
+        'demo_login': Config.DEMO_LOGIN_ENABLED,
+        'firebase': bool(auth_module.firebase_app),
+        'min_password_length': Config.MIN_PASSWORD_LENGTH,
+    })
+
 
 @auth_bp.route('/me', methods=['GET'])
 @require_auth
@@ -101,6 +115,10 @@ def change_password():
     
     if not old_pwd or not new_pwd:
         return jsonify({'error': 'Both old and new passwords are required.'}), 400
+    if len(new_pwd) < Config.MIN_PASSWORD_LENGTH:
+        return jsonify({'error': f'New password must be at least {Config.MIN_PASSWORD_LENGTH} characters.'}), 400
+    if new_pwd == old_pwd:
+        return jsonify({'error': 'New password must be different from the current one.'}), 400
         
     conn = get_db()
     cursor = conn.cursor()
